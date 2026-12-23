@@ -221,3 +221,26 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------
+# Inbox Triage: secrets and private email data. NEVER commit these.
+# ---------------------------------------------------------------
+# Google OAuth client secret and the token created on sign-in
+credentials.json
+token.json
+client_secret*.json
+
+# Email database, raw data and trained models (anchored to the repo root)
+/data/
+/models/
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Eval reports can quote email text: ignore by default, opt in per file later
+/evals/reports/*
+!/evals/reports/.gitkeep
+
+# Streamlit local secrets
+.streamlit/secrets.toml
