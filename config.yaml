@@ -1,0 +1,47 @@
+# Inbox Triage configuration. All paths are relative to the project root.
+
+paths:
+  data_dir: data
+  db_path: data/inbox.db
+  models_dir: models
+  reports_dir: evals/reports
+  gmail_credentials: credentials.json   # OAuth client file from Google Cloud (never commit)
+  gmail_token: token.json               # created on first sign-in (never commit)
+
+gmail:
+  scopes:
+    - https://www.googleapis.com/auth/gmail.readonly
+  fetch_limit: 200
+
+llm:
+  model: qwen3:8b          # any Ollama tag; alternative: llama3.1:8b
+  host: http://localhost:11434
+  temperature: 0.0         # deterministic output for classification and evals
+  num_ctx: 8192            # context window (tokens): prompt + email + answer
+  num_predict: 512         # max tokens to generate; caps runaway JSON
+  think: false             # disable Qwen3's reasoning mode: faster, and we only want the JSON
+  structured_output: true  # constrain decoding to the Pydantic JSON schema (Ollama `format=`)
+  max_retries: 1           # retry once with the validation error, then fall back to show_plain
+  prompt_version: v0       # recorded in every prediction and eval report
+
+# Priority categories: exactly one per email. Edit freely; descriptions go into the prompt.
+categories:
+  read_first: Important and time-sensitive, from people I care about.
+  needs_action: I need to reply, do, sign, pay or decide something.
+  event_info: Invitations, schedules, meeting details, deadlines.
+  fyi: Worth knowing, no action needed.
+  low_priority: Newsletters, promotions, automated notifications.
+
+# Display functions the LLM may choose (one or more per email).
+display_functions:
+  - show_as_thread
+  - add_to_schedule
+  - create_action_item
+  - summarize
+  - show_plain
+
+classifier:
+  base_model: distilbert-base-uncased
+  max_length: 512
+  batch_size: 16
+  device: mps

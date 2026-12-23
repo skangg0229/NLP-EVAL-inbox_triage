@@ -1,0 +1,34 @@
+[project]
+name = "inbox-triage"
+version = "0.1.0"
+description = "Local LLM email triage with a rigorous evaluation harness (prompting vs. fine-tuning vs. distillation)."
+readme = "README.md"
+requires-python = ">=3.11"
+# Dependencies are added phase by phase, so each one is justified by code that uses it.
+dependencies = [
+    "numpy>=2.0",       # arrays for torch now; metrics and bootstrap CIs in Phase 4
+    "ollama>=0.5",      # local LLM client (Phase 0+)
+    "pydantic>=2.7",    # config + strict LLM output validation
+    "pyyaml>=6.0",      # config.yaml
+    "torch>=2.5",       # MPS check now; classifier training in Phase 5
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
