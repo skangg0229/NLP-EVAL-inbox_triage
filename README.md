@@ -208,8 +208,10 @@ uv run scripts/hybrid.py --stats    # routes taken, latency
 ```
 
 The classifier picks every category in milliseconds. The LLM is only called for emails that need
-extraction (`important`, `school`, `events`), long threads, or when the classifier's confidence is
-below 0.6 (then the LLM decides the category). Settings are under `hybrid:` in `config.yaml`.
+extraction (`important`, `school`, `events`), long threads, when the classifier's confidence is
+below 0.6, or when the email might be important although the classifier says otherwise (some
+probability of `important`, Gmail's Primary tab, or no unsubscribe header). In the last two cases
+the LLM decides the category. Settings are under `hybrid:` in `config.yaml`.
 
 ### Retrain from corrections (Phase 7)
 

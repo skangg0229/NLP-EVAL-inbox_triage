@@ -182,9 +182,36 @@ Newest phase last.
   hybrid accuracy is not significantly different (McNemar p = 0.82), but the cost-weighted error
   roughly doubles. The tiny important/events supports make every per-class number very noisy.
 - **Next:** route to the LLM by the classifier's probability of `important` (cost-sensitive
-  routing) and/or Gmail's Primary tab, not only its top-class confidence; more important
-  examples (targeted fetch). Any prompt change for the grad-school-recruiting confusion must be
+  routing) and/or Gmail's Primary tab, not only its top-class confidence (done, next section);
+  more important examples (targeted fetch). Any prompt change for the grad-school-recruiting confusion must be
   checked on train/val, not on these test errors.
+
+## Hybrid routing: "might be important" checks (2026-12-26)
+
+- **Problem:** the hybrid sent an email to the LLM only when the classifier's top-class
+  confidence was low, but the classifier (10 important training examples) misses important mail
+  *confidently*, so the hybrid caught 2/7 important test emails.
+- **Fix:** a new route, `llm_protect`. If the classifier picks a non-important category but the
+  email might be important, the LLM decides the category. Signals: the classifier's probability
+  of an important category ≥ `protect_threshold` (0.1), Gmail's Primary tab, or no
+  `List-Unsubscribe` header (personal and transactional mail: payments, security alerts, login
+  codes). The unsubscribe signal is model-free, so it survives retraining and other inboxes.
+- **Chosen on validation only** (155 val-split emails, 5 important by hand label): the
+  probability alone at 0.1 sent 3/5 to the LLM; adding Primary tab and no-unsubscribe sent
+  5/5, raising LLM calls from 42 to 53 of 155. Five positives is thin evidence.
+- **Hybrid model names include a hash of the routing settings** (`…+routing-8f2b87`), so a
+  routing change starts a new run instead of being skipped as already processed.
+
+| Clean test (n=131) | Accuracy | Macro-F1 | Cost-weighted error | Important recall | Mean latency |
+|---|---|---|---|---|---|
+| LLM only | 81.7% | 83.6% | 0.183 | 7/7 | 5.5 s |
+| Hybrid, old routing | 80.2% | 76.1% | 0.351 | 2/7 | 1.5 s |
+| Hybrid, new routing | 84.7% | 86.5% | 0.153 | 7/7 | 2.1 s |
+
+(All 157 test labels: new hybrid 73.9% accuracy, 74.0% macro-F1.) The new hybrid calls the LLM
+for 28% of emails. Against the LLM alone the accuracy difference is +3.1 points
+[−2.3, +8.4], McNemar p = 0.39: as good as the LLM, not demonstrably better, at 2.6× less
+compute per email.
 
 ## Open questions for the owner
 

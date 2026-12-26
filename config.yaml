@@ -115,6 +115,12 @@ hybrid:
   llm_categories: [important, school, events]
   long_thread: 3              # threads with this many messages also get the LLM (chat view)
   confidence_threshold: 0.6   # below this, the LLM decides the category too (0 = never)
+  # "Might be important" checks: the classifier misses rare important mail with high confidence,
+  # so these also send an email to the LLM (which then decides the category). Important means
+  # eval.important_categories. Chosen on the validation split, never on test.
+  protect_threshold: 0.1      # classifier's probability of an important category (1 = off)
+  primary_tab: true           # Gmail put it in the Primary tab
+  no_unsubscribe: true        # no List-Unsubscribe header: personal or transactional mail
 
 retrain:
   # Phase 7: a new classifier replaces the current one only if it's not worse on the test set.

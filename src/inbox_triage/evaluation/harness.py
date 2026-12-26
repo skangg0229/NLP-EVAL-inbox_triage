@@ -34,6 +34,7 @@ from inbox_triage.evaluation.metrics import (
     per_class_scores,
 )
 from inbox_triage.labels import list_predictors
+from inbox_triage.signals import gmail_tab
 
 # Gmail's own tabs mapped onto the default categories: a free, no-ML baseline.
 GMAIL_TAB_MAP = {
@@ -101,9 +102,7 @@ def gmail_tab_baseline(conn: sqlite3.Connection, categories: list[str]) -> Predi
         raise ValueError(f"gmail_tab baseline needs categories {sorted(missing)}")
     predictions = {}
     for r in conn.execute("SELECT id, gmail_labels FROM emails"):
-        labels = json.loads(r["gmail_labels"])
-        tab = next((lbl for lbl in labels if lbl in GMAIL_TAB_MAP), "CATEGORY_PERSONAL")
-        predictions[r["id"]] = GMAIL_TAB_MAP[tab]
+        predictions[r["id"]] = GMAIL_TAB_MAP[gmail_tab(r["gmail_labels"])]
     return PredictorOutput("baseline · gmail tab", predictions, metadata={"source": "baseline"})
 
 

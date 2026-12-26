@@ -98,6 +98,7 @@ ROUTE_NOTES = {
     "classifier": "classifier only",
     "llm_extract": "classifier category, LLM details",
     "llm_decide": "classifier unsure, LLM decided",
+    "llm_protect": "might be important, LLM decided",
 }
 
 

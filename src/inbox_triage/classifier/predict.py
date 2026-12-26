@@ -37,19 +37,27 @@ class TrainedClassifier:
         return self.metadata["name"]
 
     @torch.no_grad()
-    def predict(self, texts: list[str], batch_size: int = 32) -> list[tuple[str, float, float]]:
-        """``(label, probability, latency_ms)`` per text; latency is the batch time per email."""
-        out: list[tuple[str, float, float]] = []
+    def predict_proba(
+        self, texts: list[str], batch_size: int = 32
+    ) -> list[tuple[dict[str, float], float]]:
+        """``({label: probability}, latency_ms)`` per text; latency is the batch time per email."""
+        out: list[tuple[dict[str, float], float]] = []
         for start in range(0, len(texts), batch_size):
             chunk = texts[start : start + batch_size]
             t0 = time.perf_counter()
             enc = self.tokenizer(chunk, truncation=True, max_length=self.max_length,
                                  padding=True, return_tensors="pt").to(self.device)  # fmt: skip
-            probs = torch.softmax(self.model(**enc).logits, dim=-1)
-            top = probs.max(dim=-1)
+            probs = torch.softmax(self.model(**enc).logits, dim=-1).tolist()
             per_email_ms = (time.perf_counter() - t0) * 1000 / len(chunk)
-            for idx, p in zip(top.indices.tolist(), top.values.tolist(), strict=True):
-                out.append((self.labels[idx], float(p), per_email_ms))
+            out += [(dict(zip(self.labels, p, strict=True)), per_email_ms) for p in probs]
+        return out
+
+    def predict(self, texts: list[str], batch_size: int = 32) -> list[tuple[str, float, float]]:
+        """``(label, probability, latency_ms)`` per text: the most likely label."""
+        out = []
+        for probs, ms in self.predict_proba(texts, batch_size):
+            label = max(probs, key=probs.__getitem__)
+            out.append((label, probs[label], ms))
         return out
 
 

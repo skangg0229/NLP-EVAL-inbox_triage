@@ -123,6 +123,11 @@ class HybridConfig(BaseModel):
     llm_categories: list[str] = Field(default_factory=lambda: ["important", "school", "events"])
     long_thread: int = Field(default=3, ge=2)
     confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
+    # "Might be important" checks (important = eval.important_categories): any of these sends
+    # the email to the LLM, which then decides the category.
+    protect_threshold: float = Field(default=0.1, ge=0.0, le=1.0)  # P(important); 1 = off
+    primary_tab: bool = True  # Gmail put it in the Primary tab
+    no_unsubscribe: bool = True  # no List-Unsubscribe header (not bulk mail)
 
 
 class RetrainConfig(BaseModel):
