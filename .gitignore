@@ -248,3 +248,6 @@ client_secret*.json
 # Local dev-server launch configs (contain machine-specific paths)
 .claude/launch.json
 .claude/settings.local.json
+
+# macOS
+.DS_Store
