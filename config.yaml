@@ -11,7 +11,8 @@ paths:
 gmail:
   scopes:
     - https://www.googleapis.com/auth/gmail.readonly
-  fetch_limit: 200
+  fetch_limit: 200       # most recent messages matching `query`; their full threads are also fetched
+  query: in:inbox        # Gmail search syntax (in:inbox includes the Promotions/Social tabs)
 
 llm:
   model: qwen3:8b          # any Ollama tag; alternative: llama3.1:8b

@@ -20,7 +20,7 @@ gitignored.
 | Phase | What | Status |
 |---|---|---|
 | 0 | Setup and sanity checks | done |
-| 1 | Fetch and parse Gmail | |
+| 1 | Fetch and parse Gmail | done |
 | 2 | Prompted LLM pipeline | |
 | 3 | Streamlit UI and labeling | |
 | 4 | Evaluation harness | |
@@ -96,6 +96,38 @@ uv run scripts/check_setup.py
 This checks the Python version, the config file, PyTorch's access to the Apple GPU (MPS), that
 the Ollama server is running and has the model, that the model returns schema-valid JSON, and that
 secrets are gitignored. A missing `credentials.json` is reported as a warning until Phase 1.
+
+## Usage
+
+### Fetch email (Phase 1)
+
+```bash
+uv run scripts/fetch.py            # 200 most recent inbox messages + their full threads
+uv run scripts/fetch.py --limit 50
+```
+
+The first run opens a browser to sign in to Google with read-only access, and saves `token.json`.
+Re-running is safe: messages are keyed by Gmail id and updated in place, never duplicated. The
+database keeps each message's raw Gmail data, so after a parser change you can re-parse
+everything offline with `uv run scripts/reparse.py`.
+
+### Look at the data
+
+```bash
+uv run scripts/inspect_db.py                  # latest emails, one line each
+uv run scripts/inspect_db.py --stats          # inbox profile: tabs, senders, threads, lengths
+uv run scripts/inspect_db.py --id MSG_ID      # one email's full cleaned text
+uv run scripts/inspect_db.py --thread THREAD_ID
+```
+
+### How emails are cleaned
+
+`parsing.py` decodes each MIME part with its declared charset, prefers the HTML body, and removes
+quoted replies structurally (Gmail, Apple Mail and Outlook quote containers) before converting to
+text. It then removes remaining quotes with line rules ("On … wrote:", `>` lines, Outlook
+"Original Message" headers) and signatures (`-- ` delimiter, "Sent from my iPhone"). The rules
+favour precision: when unsure, text is kept. Forwarded messages are kept, because the forwarded
+content is usually the point.
 
 ### Run the tests
 

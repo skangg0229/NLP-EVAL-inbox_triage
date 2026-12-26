@@ -31,6 +31,7 @@ class GmailConfig(BaseModel):
 
     scopes: list[str]
     fetch_limit: int = Field(gt=0)
+    query: str = "in:inbox"
 
     @field_validator("scopes")
     @classmethod
