@@ -180,3 +180,40 @@ def test_reclassify_replaces_events(cfg) -> None:
     conn.execute("DELETE FROM predictions WHERE email_id = 'm1'")  # cascade removes its events
     classify_pending(conn, cfg, triager)
     assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 2
+
+
+class FlakyOllama(FakeOllama):
+    """Raises a timeout on the listed call numbers (1-based)."""
+
+    def __init__(self, fail_on: set[int]) -> None:
+        super().__init__([])
+        self.fail_on = fail_on
+
+    def chat(self, **kwargs) -> SimpleNamespace:
+        if len(self.requests) + 1 in self.fail_on:
+            self.requests.append(kwargs)
+            raise TimeoutError("timed out")
+        return super().chat(**kwargs)
+
+
+def _store_emails(conn, n: int) -> None:
+    for i in range(n):
+        raw = message(plain(f"body {i}"), msg_id=f"m{i}", thread_id=f"t{i}")
+        db.upsert_email(conn, parse_message(raw), raw)
+
+
+def test_classify_skips_failed_calls_and_retries_later(cfg) -> None:
+    conn = db.connect(":memory:")
+    _store_emails(conn, 3)
+    triager = Triager(cfg, client=FlakyOllama({2}))
+    assert classify_pending(conn, cfg, triager) == 3
+    assert len(db.get_predictions(conn, "llm", cfg.llm.model, triager.prompt_id)) == 2
+    # The skipped email is still pending, so the next run picks it up.
+    assert classify_pending(conn, cfg, Triager(cfg, client=FakeOllama([]))) == 1
+
+
+def test_classify_stops_when_server_is_down(cfg) -> None:
+    conn = db.connect(":memory:")
+    _store_emails(conn, 5)
+    with pytest.raises(RuntimeError, match="in a row"):
+        classify_pending(conn, cfg, Triager(cfg, client=FlakyOllama({1, 2, 3, 4, 5})))

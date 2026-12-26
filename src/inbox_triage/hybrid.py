@@ -31,7 +31,11 @@ from inbox_triage import db
 from inbox_triage.classifier.dataset import email_text
 from inbox_triage.config import Config
 from inbox_triage.llm import Triager
-from inbox_triage.pipeline import email_input_from_row, prediction_from_result
+from inbox_triage.pipeline import (
+    MAX_CONSECUTIVE_FAILURES,
+    email_input_from_row,
+    prediction_from_result,
+)
 from inbox_triage.schemas import fallback_calls
 
 log = logging.getLogger(__name__)
@@ -157,6 +161,7 @@ def hybrid_pending(
     texts = [email_text(r["sender"], r["subject"], r["body_text"], cfg.classifier.max_body_chars)
              for r in rows]  # fmt: skip
     clf_out = classifier.predict(texts, cfg.classifier.batch_size)
+    failures = 0
 
     for i, (row, (clf_cat, clf_prob, clf_ms)) in enumerate(zip(rows, clf_out, strict=True), 1):
         start = time.perf_counter()
@@ -179,7 +184,18 @@ def hybrid_pending(
                 extra=extra,
             )
         else:
-            llm = _run_llm(conn, cfg, triager, row, reuse_llm)
+            try:
+                llm = _run_llm(conn, cfg, triager, row, reuse_llm)
+            except Exception as exc:  # timeouts, server restarts: skip; the next run retries
+                failures += 1
+                log.warning("Email %s: LLM call failed (%s: %s); skipped, will retry next run",
+                            row["id"], type(exc).__name__, exc)  # fmt: skip
+                if failures >= MAX_CONSECUTIVE_FAILURES:
+                    raise RuntimeError(
+                        f"{failures} LLM calls failed in a row; is Ollama running and responsive?"
+                    ) from exc
+                continue
+            failures = 0
             use_llm_category = route == "llm_decide" and llm.valid
             extra |= {"llm_category": llm.category, "llm_valid": llm.valid,
                       "llm_reused": llm.reused}  # fmt: skip

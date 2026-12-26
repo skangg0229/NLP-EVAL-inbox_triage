@@ -23,6 +23,8 @@ from inbox_triage.schemas import fallback_calls, to_function_calls
 
 log = logging.getLogger(__name__)
 
+MAX_CONSECUTIVE_FAILURES = 3  # LLM calls failing in a row → stop: the server is likely down
+
 
 @dataclass
 class FetchStats:
@@ -187,9 +189,21 @@ def classify_pending(
     """
     rows = db.emails_without_prediction(conn, "llm", cfg.llm.model, triager.prompt_id)
     rows = rows[:limit] if limit is not None else rows
+    failures = 0
     for i, row in enumerate(rows, start=1):
         email, thread_size = email_input_from_row(conn, row)
-        result = triager.triage(email)
+        try:
+            result = triager.triage(email)
+        except Exception as exc:  # timeouts, server restarts: skip; the next run retries
+            failures += 1
+            log.warning("Email %s: LLM call failed (%s: %s); skipped, will retry next run",
+                        row["id"], type(exc).__name__, exc)  # fmt: skip
+            if failures >= MAX_CONSECUTIVE_FAILURES:
+                raise RuntimeError(
+                    f"{failures} LLM calls failed in a row; is Ollama running and responsive?"
+                ) from exc
+            continue
+        failures = 0
         prediction = prediction_from_result(cfg, triager, row, result, thread_size)
         if not prediction.valid:
             log.warning("Email %s: invalid output after %d attempts (%s); fell back to show_plain",
