@@ -94,6 +94,23 @@ def _render_functions(conn: sqlite3.Connection, row: sqlite3.Row, actions: list)
             st.markdown(body_markdown(row["body_text"]))
 
 
+ROUTE_NOTES = {
+    "classifier": "classifier only",
+    "llm_extract": "classifier category, LLM details",
+    "llm_decide": "classifier unsure, LLM decided",
+}
+
+
+def _predicted_by(row: sqlite3.Row) -> str:
+    """Who made this prediction, e.g. "LLM" or "Hybrid (classifier only)"."""
+    source = row["source"]
+    if source != "hybrid":
+        return {"llm": "LLM", "classifier": "Classifier"}.get(source, source.title())
+    extra = json.loads(row["extra_json"] or "{}")
+    note = ROUTE_NOTES.get(extra.get("route", ""), "")
+    return f"Hybrid ({note})" if note else "Hybrid"
+
+
 def _render_email(
     conn: sqlite3.Connection, row: sqlite3.Row, label: str | None, actions: list
 ) -> None:
@@ -104,7 +121,7 @@ def _render_email(
     subject = md_escape(row["subject"] or "(no subject)")
     title = f"{marker}**{who}** — {subject} · {local_time(row['date'])}"
     with st.expander(title):
-        meta = f"LLM: {display_name(row['category'])}{confidence}"
+        meta = f"{_predicted_by(row)}: {display_name(row['category'])}{confidence}"
         if not row["valid"]:
             meta += " · ⚠️ invalid model output, showing fallback"
         if row["reason"]:

@@ -61,6 +61,68 @@ Newest phase last.
   on the dashboard was seen *with* the LLM's guess, unlike labeling mode. Phase 4 can report
   results on labeling-mode labels only if this matters.
 
+## Phase 4: evaluation
+
+- **Macro-F1 is the headline metric**, with accuracy and a cost-weighted error next to it.
+  Accuracy alone would reward predicting `low_priority` for everything in an inbox like this.
+  Macro-F1 skips classes absent from the test labels, rather than counting them as 0.
+- **Cost-weighted error:** missing an important email (`read_first`/`needs_action` predicted as
+  anything unimportant) costs 5, a false alarm costs 1, other mistakes 1. The weights are in
+  `config.yaml` and printed in every report.
+- **Every number has a 95% percentile bootstrap CI** (2,000 resamples, fixed seed). With ~150
+  test emails, differences of a few points are usually noise, and the CIs make that visible.
+- **Comparisons are paired:** exact McNemar on per-email correctness plus a paired bootstrap of
+  the metric difference, computed only on emails both predictors cover.
+- **Two free baselines** set the floor: Gmail's own tab (Promotions/Social/Forums →
+  `low_priority`, Updates/Primary → `fyi`) and the majority class of the *train* labels.
+- **Reports record the data version** (hash of the labels used) and the git commit (`-dirty` if
+  the tree had changes), so numbers can be traced back to their inputs.
+- **The test set is frozen with `evals/build_test_set.py --freeze`**, which writes the test email
+  ids and labels to `data/test_set_<version>.json`.
+
+## Phase 5: classifier
+
+- **`distilbert-base-multilingual-cased`** instead of the plan's English-only
+  `distilbert-base-uncased`, because the inbox has Korean email. 135M parameters, fine on MPS.
+- **Input is `From: … Subject: … body`**, body cut at 2,000 characters and 256 tokens. Sender
+  and subject carry most of the signal for automated mail.
+- **A plain PyTorch training loop** instead of the HF `Trainer` and `datasets`: fewer moving
+  parts on MPS, and easy to add per-example weights (teacher labels can be down-weighted with
+  `teacher_weight`) and square-root inverse class weights.
+- **Early stopping on hand-labeled val macro-F1.** In distilled mode, if there are fewer than
+  `min_hand_val` hand-labeled val emails, teacher labels on val threads are added, and the
+  metadata says so (`val_source`).
+- **Test-split threads are never trained on, even with teacher labels.** The split is decided by
+  thread hash for every email, labeled or not, so an LLM label on a test-thread email can't leak
+  into training.
+- **Teacher = the stored LLM predictions** (`--teacher` takes any predictor spec). A hand label
+  always beats the teacher label for the same email.
+
+## Phase 6: hybrid pipeline
+
+- **The classifier always picks the category; the LLM is called only when it adds something:**
+  categories with things to extract (`needs_action`, `event_info`), threads of 3+ messages (chat
+  view and summary), or classifier confidence below 0.6 (then the LLM's category is used).
+  Everything is set in `hybrid:` in `config.yaml`.
+- **Stored LLM answers are reused** (temperature 0, same model and prompt → same answer), but
+  their original latency is still counted, so speed comparisons stay honest.
+- **The route taken is stored per prediction** (`extra_json`), so the eval can break quality and
+  speed down by route.
+
+## Phase 7: feedback loop
+
+- **Dashboard corrections are already labels**, so they join the training pool with no extra
+  step. `scripts/retrain.py` trains a new model on the current pool.
+- **Promotion is gated on the test set:** the new model replaces the current one only if its
+  test macro-F1 is not lower (configurable `tolerance`). With fewer than `min_test_labels` test
+  labels nothing is replaced, because the comparison would be noise. The first model ever
+  trained becomes current automatically.
+- **The current model is a pointer file** (`models/current.json`, with the reason it was
+  promoted). Old models are kept, so a bad promotion is reverted by editing one line.
+- Caveat: gating every retrain on the same test set slowly overfits model *selection* to it.
+  For a personal tool with occasional retrains this is acceptable; refreeze a new test set if
+  retrains become frequent.
+
 ## Open questions for the owner
 
 1. **The inbox is ~98% automated mail** (200 most recent: 51% Promotions, 42% Updates, 5.5%
