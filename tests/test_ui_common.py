@@ -19,3 +19,13 @@ def test_links_stay_clickable() -> None:
 def test_body_markdown_line_breaks() -> None:
     assert body_markdown("") == "_(empty body)_"
     assert body_markdown("a\nb\n\nc") == "a  \nb  \nc"
+
+
+def test_pick_current_keeps_email_on_screen() -> None:
+    from inbox_triage.ui.labeling import pick_current
+
+    # A new prediction moved "b" ahead of "a" while "a" was on screen: keep showing "a".
+    assert pick_current(["b", "a", "c"], "a") == "a"
+    # Once "a" is labeled (gone from the queue), move on to the front of the queue.
+    assert pick_current(["b", "c"], "a") == "b"
+    assert pick_current(["b", "c"], None) == "b"

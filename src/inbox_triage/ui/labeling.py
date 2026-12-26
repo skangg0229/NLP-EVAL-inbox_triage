@@ -53,6 +53,45 @@ if (!window.__triageKeys) {
 """
 
 
+def pick_current(queue: list[str], current: str | None) -> str:
+    """The email to show: keep the one on screen while it's still in the queue.
+
+    The queue is re-sorted whenever new predictions arrive (e.g. while a classify run is going),
+    so ``queue[0]`` can change between showing an email and clicking a button for it.
+    """
+    return current if current in queue else queue[0]
+
+
+def _label(email_id: str, category: str, relabel: bool) -> None:
+    """Button callback. ``email_id`` is bound when the button is drawn, so the label always goes
+    to the email that was on screen, even if the queue changed before the click."""
+    cfg = get_config()
+    conn = get_conn()
+    seconds = round(time.time() - st.session_state["lab_shown_at"], 1)
+    if relabel:
+        save_relabel(conn, email_id, category, seconds_spent=seconds)
+        st.toast(f"Re-labeled: {display_name(category)}")
+    else:
+        saved_split = save_label(
+            conn,
+            email_id,
+            category,
+            seed=cfg.labeling.split_seed,
+            ratios=cfg.labeling.split_ratios,
+            source="labeling",
+            seconds_spent=seconds,
+        )
+        st.session_state["lab_undo"].append(email_id)
+        st.session_state["lab_session_count"] += 1
+        st.toast(f"{display_name(category)} · {saved_split} split")
+    st.session_state["lab_current"] = None
+
+
+def _skip(email_id: str) -> None:
+    st.session_state["lab_skipped"].add(email_id)
+    st.session_state["lab_current"] = None
+
+
 def _state() -> dict:
     """Per-browser-session labeling state."""
     defaults = {
@@ -135,7 +174,7 @@ def page() -> None:
             st.rerun()
         return
 
-    email_id = queue[0]
+    email_id = pick_current(queue, state["current"])
     if state["current"] != email_id:
         _set("current", email_id)
         _set("shown_at", time.time())
@@ -168,29 +207,10 @@ def page() -> None:
 
     columns = st.columns(len(categories) + 1)
     for i, (col, category) in enumerate(zip(columns, categories, strict=False), start=1):
-        if col.button(f"[{i}] {display_name(category)}", use_container_width=True,
-                      help=cfg.categories[category]):  # fmt: skip
-            seconds = round(time.time() - state["shown_at"], 1)
-            if relabel:
-                save_relabel(conn, email_id, category, seconds_spent=seconds)
-                st.toast(f"Re-labeled: {display_name(category)}")
-                st.rerun()
-            saved_split = save_label(
-                conn,
-                email_id,
-                category,
-                seed=cfg.labeling.split_seed,
-                ratios=cfg.labeling.split_ratios,
-                source="labeling",
-                seconds_spent=seconds,
-            )
-            state["undo"].append(email_id)
-            _set("session_count", state["session_count"] + 1)
-            st.toast(f"{display_name(category)} · {saved_split} split")
-            st.rerun()
-    if columns[-1].button("[S] Skip", use_container_width=True):
-        state["skipped"].add(email_id)
-        st.rerun()
+        col.button(f"[{i}] {display_name(category)}", use_container_width=True,
+                   help=cfg.categories[category], key=f"lab_btn_{category}",
+                   on_click=_label, args=(email_id, category, relabel))  # fmt: skip
+    columns[-1].button("[S] Skip", use_container_width=True, on_click=_skip, args=(email_id,))
 
     with st.expander("Category definitions"):
         for i, (name, desc) in enumerate(cfg.categories.items(), start=1):
