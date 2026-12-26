@@ -61,7 +61,7 @@ class LLMConfig(BaseModel):
     prompt_version: str
     max_body_chars: int = Field(default=3000, gt=0)
     timeout_s: float = Field(default=180, gt=0)
-    fallback_category: str = "fyi"
+    fallback_category: str = "updates"
 
 
 class LabelingConfig(BaseModel):
@@ -89,7 +89,7 @@ class LabelingConfig(BaseModel):
 class EvalConfig(BaseModel):
     """Evaluation settings (Phase 4)."""
 
-    important_categories: list[str] = Field(default_factory=lambda: ["read_first", "needs_action"])
+    important_categories: list[str] = Field(default_factory=lambda: ["important"])
     miss_cost: float = Field(default=5.0, ge=0)
     false_alarm_cost: float = Field(default=1.0, ge=0)
     other_error_cost: float = Field(default=1.0, ge=0)
@@ -120,7 +120,7 @@ class ClassifierConfig(BaseModel):
 class HybridConfig(BaseModel):
     """Hybrid classifier + LLM pipeline (Phase 6)."""
 
-    llm_categories: list[str] = Field(default_factory=lambda: ["needs_action", "event_info"])
+    llm_categories: list[str] = Field(default_factory=lambda: ["important", "school", "events"])
     long_thread: int = Field(default=3, ge=2)
     confidence_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
 
@@ -166,11 +166,18 @@ class Config(BaseModel):
 
     @model_validator(mode="after")
     def _fallback_is_a_category(self) -> Config:
-        """The fallback category must exist, or invalid outputs couldn't be stored."""
+        """Category names used elsewhere in the config must exist (e.g. after a rename)."""
         if self.llm.fallback_category not in self.categories:
             raise ValueError(
                 f"llm.fallback_category {self.llm.fallback_category!r} is not in categories"
             )
+        for field_name, names in (
+            ("eval.important_categories", self.eval.important_categories),
+            ("hybrid.llm_categories", self.hybrid.llm_categories),
+        ):
+            unknown = sorted(set(names) - set(self.categories))
+            if unknown:
+                raise ValueError(f"{field_name} has categories not in categories: {unknown}")
         return self
 
     def resolve(self, path: Path) -> Path:

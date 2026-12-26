@@ -5,14 +5,14 @@ from pydantic import ValidationError
 
 from inbox_triage.schemas import fallback_calls, make_triage_model, to_function_calls
 
-CATS = ["read_first", "needs_action", "event_info", "fyi", "low_priority"]
+CATS = ["important", "school", "events", "updates", "promotions"]
 Triage = make_triage_model(CATS)
 
 
 def _answer(**overrides) -> dict:
     base = {
         "reason": "Because.",
-        "category": "fyi",
+        "category": "updates",
         "confidence": 0.8,
         "show_as_thread": False,
         "summary": None,
@@ -23,8 +23,8 @@ def _answer(**overrides) -> dict:
 
 
 def test_valid_answer() -> None:
-    out = Triage.model_validate(_answer(category="needs_action"))
-    assert out.category == "needs_action"
+    out = Triage.model_validate(_answer(category="school"))
+    assert out.category == "school"
 
 
 def test_unknown_category_rejected() -> None:

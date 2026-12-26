@@ -25,14 +25,27 @@ def list_models(cfg: Config) -> list[Path]:
     return sorted(dirs, key=lambda d: (d / "metadata.json").stat().st_mtime, reverse=True)
 
 
+def matches_categories(cfg: Config, model_dir: Path) -> bool:
+    """Whether the model was trained on exactly the configured categories.
+
+    After the categories change, older models would predict names that no longer exist.
+    """
+    meta = json.loads((model_dir / "metadata.json").read_text(encoding="utf-8"))
+    return set(meta.get("labels", [])) == set(cfg.categories)
+
+
 def current_model(cfg: Config) -> Path | None:
-    """The promoted model, or the newest trained one if nothing was promoted yet."""
+    """The promoted model, or the newest trained one if nothing was promoted yet.
+
+    Models trained on a different category set are ignored, so after a category change there is
+    no current model until one is retrained (and the first new one is promoted automatically).
+    """
     pointer = models_dir(cfg) / POINTER
     if pointer.exists():
         path = models_dir(cfg) / json.loads(pointer.read_text(encoding="utf-8"))["name"]
-        if (path / "metadata.json").exists():
+        if (path / "metadata.json").exists() and matches_categories(cfg, path):
             return path
-    models = list_models(cfg)
+    models = [m for m in list_models(cfg) if matches_categories(cfg, m)]
     return models[0] if models else None
 
 

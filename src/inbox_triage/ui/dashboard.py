@@ -1,4 +1,4 @@
-"""Dashboard: the organized inbox, one tab per category, plus Schedule and To-dos.
+"""Dashboard: the organized inbox, one tab per topic category, plus Schedule and To-dos.
 
 Each email is rendered according to the display functions its predictor chose (summary,
 events, action items, chat bubbles, plain text) and has a dropdown to correct its category.
@@ -116,10 +116,20 @@ def _render_email(
 ) -> None:
     cfg = get_config()
     marker = "✅ " if label else ""
+    calls = json.loads(row["functions_json"])
+    badges = "".join(
+        icon
+        for icon, present in (
+            ("📅", any(c["name"] == "add_to_schedule" for c in calls)),
+            ("☑️", bool(actions)),
+        )
+        if present
+    )
+    badges = f" {badges}" if badges else ""
     confidence = f" · {row['confidence']:.0%}" if row["confidence"] is not None else ""
     who = md_escape(sender_name(row["sender"]))
     subject = md_escape(row["subject"] or "(no subject)")
-    title = f"{marker}**{who}** — {subject} · {local_time(row['date'])}"
+    title = f"{marker}**{who}** — {subject}{badges} · {local_time(row['date'])}"
     with st.expander(title):
         meta = f"{_predicted_by(row)}: {display_name(row['category'])}{confidence}"
         if not row["valid"]:
@@ -162,9 +172,8 @@ def _render_category(
 
 def _render_schedule(conn: sqlite3.Connection, predictor: Predictor, labels: dict) -> None:
     events = db.get_events(conn, *predictor)
-    hide_low = st.toggle("Hide events from low-priority emails", value=True)
-    if hide_low:
-        events = [e for e in events if labels.get(e["email_id"], e["category"]) != "low_priority"]
+    if st.toggle("Hide events from promotional emails", value=True):
+        events = [e for e in events if labels.get(e["email_id"], e["category"]) != "promotions"]
     today = date.today().isoformat()
     upcoming = [e for e in events if e["start"][:10] >= today]
     past = [e for e in events if e["start"][:10] < today]
@@ -226,6 +235,7 @@ def page() -> None:
     st.sidebar.metric("Emails", len(rows))
     st.sidebar.metric("Labeled by you", labeled)
     st.sidebar.caption("Your labels override the model's category on this page.")
+    st.sidebar.caption("📅 has an event · ☑️ has a to-do")
 
     names = [f"{display_name(c)} ({len(by_category[c])})" for c in cfg.categories]
     names += ["📅 Schedule", "✅ To-dos"]

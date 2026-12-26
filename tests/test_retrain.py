@@ -20,10 +20,11 @@ def cfg(tmp_path):
     return c
 
 
-def _fake_model(cfg, name: str) -> None:
+def _fake_model(cfg, name: str, labels: list[str] | None = None) -> None:
     d = registry.models_dir(cfg) / name
     d.mkdir(parents=True)
-    (d / "metadata.json").write_text(json.dumps({"name": name}))
+    labels = list(cfg.categories) if labels is None else labels
+    (d / "metadata.json").write_text(json.dumps({"name": name, "labels": labels}))
 
 
 def test_registry_current_and_promote(cfg) -> None:
@@ -38,6 +39,14 @@ def test_registry_current_and_promote(cfg) -> None:
         registry.set_current(cfg, "missing", "test")
 
 
+def test_registry_ignores_models_with_old_categories(cfg) -> None:
+    _fake_model(cfg, "old", labels=["read_first", "fyi"])
+    registry.set_current(cfg, "old", "before the category change")
+    assert registry.current_model(cfg) is None
+    _fake_model(cfg, "new")
+    assert registry.current_model(cfg).name == "new"
+
+
 def _store(conn, model: str, preds: dict[str, str]) -> None:
     for email_id, cat in preds.items():
         db.save_prediction(conn, db.Prediction(
@@ -50,7 +59,7 @@ def _labeled_test_set(cfg, conn, n: int) -> list[str]:
     for i in range(n):
         tid = _thread_in("test", cfg, start)
         start = int(tid.removeprefix("thread")) + 1
-        _add(conn, f"e{i}", tid, hand=["fyi", "low_priority"][i % 2], cfg=cfg)
+        _add(conn, f"e{i}", tid, hand=["updates", "promotions"][i % 2], cfg=cfg)
         ids.append(f"e{i}")
     return ids
 
@@ -71,9 +80,9 @@ def test_gate_compares_on_test_split(cfg) -> None:
     cfg.retrain.min_test_labels = 4
     conn = db.connect(":memory:")
     ids = _labeled_test_set(cfg, conn, 6)
-    truth = {e: ["fyi", "low_priority"][i % 2] for i, e in enumerate(ids)}
+    truth = {e: ["updates", "promotions"][i % 2] for i, e in enumerate(ids)}
     _store(conn, "good", truth)
-    _store(conn, "bad", dict.fromkeys(ids, "fyi"))
+    _store(conn, "bad", dict.fromkeys(ids, "updates"))
     better = gate(conn, cfg, "good", "bad")
     assert better.promote and better.comparison is not None
     worse = gate(conn, cfg, "bad", "good")
@@ -91,12 +100,12 @@ def test_gate_falls_back_to_validation_without_test_labels(cfg) -> None:
         start = int(tid.removeprefix("thread")) + 1
         _add(conn, f"v{i}", tid, cfg=cfg)
         ids.append(f"v{i}")
-    truth = {e: ["fyi", "low_priority"][i % 2] for i, e in enumerate(ids)}
+    truth = {e: ["updates", "promotions"][i % 2] for i, e in enumerate(ids)}
     val = DatasetSplits(
         train=[], val=[Example(e, "", lbl, "val", "teacher") for e, lbl in truth.items()],
         val_source="teacher", data_version="x")  # fmt: skip
     _store(conn, "good", truth)
-    _store(conn, "bad", dict.fromkeys(ids, "fyi"))
+    _store(conn, "bad", dict.fromkeys(ids, "updates"))
     better = gate(conn, cfg, "good", "bad", val)
     assert better.promote and better.provisional and "validation" in better.reason
     assert not gate(conn, cfg, "bad", "good", val).promote

@@ -56,3 +56,9 @@ def test_resolve_relative_and_absolute_paths() -> None:
     cfg = load_config()
     assert cfg.resolve(Path("data/inbox.db")) == PROJECT_ROOT / "data/inbox.db"
     assert cfg.resolve(Path("/tmp/x.db")) == Path("/tmp/x.db")
+
+
+def test_unknown_category_references_rejected(tmp_path, raw_config) -> None:
+    raw_config["hybrid"] = {"llm_categories": ["important", "no_such_category"]}
+    with pytest.raises(ValidationError, match="hybrid.llm_categories"):
+        load_config(_write(tmp_path, raw_config))

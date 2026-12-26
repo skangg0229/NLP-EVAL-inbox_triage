@@ -162,7 +162,7 @@ uv run streamlit run src/inbox_triage/ui/app.py
 - **Dashboard:** one tab per category plus Schedule and To-dos. Each email is rendered by its
   display functions (summary, events, checklist, chat bubbles, or plain text), with a dropdown
   to correct its category. Corrections are saved as labels.
-- **Labeling:** unlabeled emails one at a time. Keys `1`–`5` choose a category, `S` skips,
+- **Labeling:** unlabeled emails one at a time. Keys `1`–`6` choose a category, `S` skips,
   `U` undoes. Emails the model thinks are rare come first. The model's suggestion is hidden by
   default so it doesn't bias your labels.
 
@@ -208,7 +208,7 @@ uv run scripts/hybrid.py --stats    # routes taken, latency
 ```
 
 The classifier picks every category in milliseconds. The LLM is only called for emails that need
-extraction (`needs_action`, `event_info`), long threads, or when the classifier's confidence is
+extraction (`important`, `school`, `events`), long threads, or when the classifier's confidence is
 below 0.6 (then the LLM decides the category). Settings are under `hybrid:` in `config.yaml`.
 
 ### Retrain from corrections (Phase 7)

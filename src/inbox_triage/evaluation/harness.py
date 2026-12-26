@@ -37,11 +37,11 @@ from inbox_triage.labels import list_predictors
 
 # Gmail's own tabs mapped onto the default categories: a free, no-ML baseline.
 GMAIL_TAB_MAP = {
-    "CATEGORY_PROMOTIONS": "low_priority",
-    "CATEGORY_SOCIAL": "low_priority",
-    "CATEGORY_FORUMS": "low_priority",
-    "CATEGORY_UPDATES": "fyi",
-    "CATEGORY_PERSONAL": "fyi",
+    "CATEGORY_PROMOTIONS": "promotions",
+    "CATEGORY_SOCIAL": "social",
+    "CATEGORY_FORUMS": "social",
+    "CATEGORY_UPDATES": "updates",
+    "CATEGORY_PERSONAL": "important",  # Gmail's Primary tab
 }
 
 
@@ -95,7 +95,7 @@ def stored_predictor(
 
 
 def gmail_tab_baseline(conn: sqlite3.Connection, categories: list[str]) -> PredictorOutput:
-    """Predict from Gmail's tab label alone (Promotions → low_priority, etc.)."""
+    """Predict from Gmail's tab label alone (Promotions → promotions, Primary → important, …)."""
     missing = set(GMAIL_TAB_MAP.values()) - set(categories)
     if missing:
         raise ValueError(f"gmail_tab baseline needs categories {sorted(missing)}")

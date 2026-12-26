@@ -32,12 +32,16 @@ def status(cfg) -> None:
     for d in models:
         meta = json.loads((d / "metadata.json").read_text(encoding="utf-8"))
         mark = "*" if current and d == current else " "
+        stale = "" if registry.matches_categories(cfg, d) else "  (old categories, unused)"
         print(
             f"{mark} {d.name:32} {meta.get('mode', '?'):10} val macro-F1 "
             f"{meta.get('best_val_macro_f1', float('nan')):.3f}  {meta.get('trained_at', '')}"
+            f"{stale}"
         )
     pointer = registry.models_dir(cfg) / registry.POINTER
-    if pointer.exists():
+    if current is None:
+        print("\nNo current model: none was trained on the configured categories.")
+    elif pointer.exists():
         print("\nCurrent:", json.loads(pointer.read_text(encoding="utf-8"))["reason"])
 
 

@@ -57,10 +57,10 @@ def _add(conn, msg_id: str, subject: str, thread_id: str | None = None, ms: int 
 
 
 def test_choose_route(cfg) -> None:
-    assert choose_route(cfg, "low_priority", 0.95, 1) == "classifier"
-    assert choose_route(cfg, "needs_action", 0.95, 1) == "llm_extract"
-    assert choose_route(cfg, "fyi", 0.95, cfg.hybrid.long_thread) == "llm_extract"
-    assert choose_route(cfg, "fyi", cfg.hybrid.confidence_threshold - 0.01, 1) == "llm_decide"
+    assert choose_route(cfg, "promotions", 0.95, 1) == "classifier"
+    assert choose_route(cfg, "school", 0.95, 1) == "llm_extract"
+    assert choose_route(cfg, "updates", 0.95, cfg.hybrid.long_thread) == "llm_extract"
+    assert choose_route(cfg, "updates", cfg.hybrid.confidence_threshold - 0.01, 1) == "llm_decide"
 
 
 def test_plain_calls() -> None:
@@ -73,9 +73,9 @@ def test_hybrid_routes_and_llm_calls(cfg, conn) -> None:
     _add(conn, "m2", "Dinner Friday")
     _add(conn, "m3", "Something ambiguous")
     clf = FakeClassifier({
-        "Big sale": ("low_priority", 0.97),
-        "Dinner": ("needs_action", 0.9),
-        "ambiguous": ("fyi", 0.4),
+        "Big sale": ("promotions", 0.97),
+        "Dinner": ("school", 0.9),
+        "ambiguous": ("updates", 0.4),
     })  # fmt: skip
     ollama = FakeOllama([json.dumps(VALID), json.dumps(VALID)])
     triager = Triager(cfg, client=ollama)
@@ -86,19 +86,19 @@ def test_hybrid_routes_and_llm_calls(cfg, conn) -> None:
     rows = {r["email_id"]: r for r in db.get_predictions(conn, "hybrid", model, triager.prompt_id)}
     promo, dinner, ambiguous = rows["m1"], rows["m2"], rows["m3"]
 
-    assert promo["category"] == "low_priority"
+    assert promo["category"] == "promotions"
     assert json.loads(promo["functions_json"])[0]["name"] == "show_plain"
     assert json.loads(promo["extra_json"])["route"] == "classifier"
 
     # Extraction route: classifier's category, LLM's events and to-dos.
-    assert dinner["category"] == "needs_action"
+    assert dinner["category"] == "school"
     names = [c["name"] for c in json.loads(dinner["functions_json"])]
     assert "add_to_schedule" in names and "create_action_item" in names
     assert dinner["latency_ms"] >= 2
 
     # Low confidence: the LLM's category wins.
     extra = json.loads(ambiguous["extra_json"])
-    assert extra["route"] == "llm_decide" and extra["classifier_category"] == "fyi"
+    assert extra["route"] == "llm_decide" and extra["classifier_category"] == "updates"
     assert ambiguous["category"] == VALID["category"]
 
     assert route_counts(conn, model, triager.prompt_id) == {
@@ -109,12 +109,12 @@ def test_hybrid_routes_and_llm_calls(cfg, conn) -> None:
 
 def test_hybrid_reuses_stored_llm_and_resumes(cfg, conn) -> None:
     _add(conn, "m1", "Dinner Friday")
-    clf = FakeClassifier({"Dinner": ("needs_action", 0.9)})
+    clf = FakeClassifier({"Dinner": ("school", 0.9)})
     triager = Triager(cfg, client=FakeOllama([json.dumps(VALID)]))
     hybrid_pending(conn, cfg, clf, triager)
     # A second run has nothing to do; a run under a new classifier name reuses the LLM answer.
     assert hybrid_pending(conn, cfg, clf, triager) == 0
-    clf2 = FakeClassifier({"Dinner": ("needs_action", 0.9)})
+    clf2 = FakeClassifier({"Dinner": ("school", 0.9)})
     clf2.name = "fake-clf-2"
     ollama2 = FakeOllama([])
     assert hybrid_pending(conn, cfg, clf2, Triager(cfg, client=ollama2)) == 1
@@ -126,19 +126,19 @@ def test_hybrid_reuses_stored_llm_and_resumes(cfg, conn) -> None:
 
 def test_invalid_llm_falls_back_to_classifier_category(cfg, conn) -> None:
     _add(conn, "m1", "Something ambiguous")
-    clf = FakeClassifier({"ambiguous": ("event_info", 0.3)})
+    clf = FakeClassifier({"ambiguous": ("events", 0.3)})
     triager = Triager(cfg, client=FakeOllama(["not json"] * (cfg.llm.max_retries + 1)))
     hybrid_pending(conn, cfg, clf, triager)
     row = db.get_predictions(conn, "hybrid", hybrid_model_name(clf.name, cfg),
                              triager.prompt_id)[0]  # fmt: skip
-    assert row["category"] == "event_info"
+    assert row["category"] == "events"
     assert row["valid"] == 0
 
 
 def test_long_thread_goes_to_llm(cfg, conn) -> None:
     for i in range(cfg.hybrid.long_thread):
         _add(conn, f"m{i}", f"Re: plans {i}", thread_id="t-shared", ms=i * 1000)
-    clf = FakeClassifier({"plans": ("fyi", 0.99)})
+    clf = FakeClassifier({"plans": ("updates", 0.99)})
     ollama = FakeOllama([])
     hybrid_pending(conn, cfg, clf, Triager(cfg, client=ollama))
     assert len(ollama.requests) == cfg.hybrid.long_thread

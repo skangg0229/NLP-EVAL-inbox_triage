@@ -23,30 +23,44 @@ llm:
   think: false             # disable Qwen3's reasoning mode: faster, and we only want the JSON
   structured_output: true  # constrain decoding to the Pydantic JSON schema (Ollama `format=`)
   max_retries: 1           # retry once with the validation error, then fall back to show_plain
-  prompt_version: v1       # label for the prompt; a hash of the rendered prompt is appended
+  prompt_version: v2       # label for the prompt; a hash of the rendered prompt is appended
   max_body_chars: 3000     # email body is truncated to this before prompting
   timeout_s: 180           # per-request timeout
-  fallback_category: fyi   # used (and flagged invalid) when output can't be validated
+  fallback_category: updates  # used (and flagged invalid) when output can't be validated
 
-# Priority categories: exactly one per email. Edit freely; descriptions go into the prompt.
+# Categories: exactly one per email; each becomes a dashboard tab, in this order. Edit freely;
+# descriptions and rules go into the prompt. Events and to-dos are extracted separately
+# (Schedule and To-dos tabs), whatever the category.
 categories:
-  read_first: Important and time-sensitive, from people I care about.
-  needs_action: I need to reply, do, sign, pay or decide something.
-  event_info: Invitations, schedules, meeting details, deadlines.
-  fyi: Worth knowing, no action needed.
-  low_priority: Newsletters, promotions, automated notifications.
+  important: Needs my attention. Written to me personally by a real person, or about my own
+    accounts, money, security, job applications, legal or government matters, or an emergency.
+  school: My courses, university and program notices, academic events and deadlines, test prep,
+    scholarships.
+  events: Concerts, shows, sports, festivals, meetups and other events, tickets, reservations
+    and event announcements (not school events).
+  social: Notifications from social networks, communities and apps (posts, invitations, profile
+    views, friend activity, streaks, game moves).
+  updates: Useful automated information, no attention needed. Receipts, orders and shipping,
+    routine account notices and statements, saved-search results (homes, jobs), job alerts,
+    exchange rates, informational newsletters, terms and privacy notices.
+  promotions: Pure advertising. The email exists to sell me something (sales, discounts,
+    offers, product launches, upgrade pitches).
 
 # Tie-break rules added to the prompt after the category definitions.
 triage_rules:
-  - Marketing, promotions, newsletters and social-network notifications are low_priority, even
-    when they use urgent wording ("final hours", "act now").
-  - Choose needs_action when the owner personally must do something concrete (reply, pay, sign,
-    submit, confirm, fix a problem). Marketing calls to action ("shop now", "apply") don't count.
-  - Choose event_info when the main content is a specific event, appointment, reservation, trip
-    or deadline that concerns the owner personally.
-  - Choose read_first only for important, time-sensitive messages written by real people the
-    owner knows, or urgent problems with the owner's accounts, money or security.
-  - Routine receipts, confirmations and account notices that need no action are fyi.
+  - About the owner personally beats topic. A real person writing to the owner, the owner's own
+    job application or interview, a payment sent or received, a bill due, a security or login
+    alert, or a problem with the owner's account is important, whoever sends it.
+  - Selling beats topic. A sale or offer from a school, bank, events site or job board is
+    promotions. Urgent wording ("final hours", "act now") does not make an email important.
+  - If an email gives useful information, it is not promotions. Only active advertising is.
+    When unsure between updates and promotions, ask whether its main purpose is to make the
+    owner buy something.
+  - Event announcements, lineups, tickets and reservations are events. A discount on tickets
+    is promotions. Events from the owner's school are school.
+  - Job alerts, job matches and job recommendations are updates, however well they fit the
+    owner. Only messages about an application the owner already sent (replies, interviews,
+    offers, rejections) are important. LinkedIn posts, invitations and profile views are social.
 
 # Display functions the LLM may choose (one or more per email).
 display_functions:
@@ -70,7 +84,7 @@ labeling:
 
 eval:
   # Cost-weighted error: missing an important email is worse than a false alarm.
-  important_categories: [read_first, needs_action]
+  important_categories: [important]
   miss_cost: 5.0          # an important email predicted as anything else
   false_alarm_cost: 1.0   # an unimportant email predicted as important
   other_error_cost: 1.0   # any other mistake
@@ -98,7 +112,7 @@ classifier:
 hybrid:
   # Phase 6: the classifier picks the category for every email (fast); the LLM is only called
   # for display functions/extraction on categories that need it, or when the classifier is unsure.
-  llm_categories: [needs_action, event_info]
+  llm_categories: [important, school, events]
   long_thread: 3              # threads with this many messages also get the LLM (chat view)
   confidence_threshold: 0.6   # below this, the LLM decides the category too (0 = never)
 

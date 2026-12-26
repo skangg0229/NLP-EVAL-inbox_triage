@@ -36,7 +36,7 @@ _ACRONYMS = {"fyi": "FYI"}
 
 
 def display_name(category: str) -> str:
-    """``read_first`` → ``Read First``; known acronyms stay upper-case (``fyi`` → ``FYI``)."""
+    """``job_search`` → ``Job Search``; known acronyms stay upper-case (``fyi`` → ``FYI``)."""
     return " ".join(_ACRONYMS.get(w, w.capitalize()) for w in category.split("_"))
 
 

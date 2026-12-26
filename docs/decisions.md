@@ -128,6 +128,30 @@ Newest phase last.
   For a personal tool with occasional retrains this is acceptable; refreeze a new test set if
   retrains become frequent.
 
+## Categories v2: topic tabs (2026-12-26)
+
+- **Why the change:** a profile of 1,001 received emails showed the plan's priority categories
+  don't fit this inbox: about 50% promotions, 17% job alerts, 12% social notifications, and only
+  5–8% that matters. `read_first` had 14 emails, and priority alone made every tab a mix.
+- **New set (one per email, one dashboard tab each):** `important`, `school`, `events`,
+  `social`, `updates`, `promotions`. Action is handled separately: the Schedule and To-dos tabs
+  collect extracted events and tasks from any category, and cards show 📅/☑️ badges.
+- **Owner's decisions:** job search is not done through this account, so job alerts fold into
+  `updates`. Anything that gives useful information is `updates`; `promotions` is only active
+  advertising (so the bank's daily exchange-rate mail is `updates`). `events` gets its own tab,
+  small here but useful for inboxes subscribed to concert or sports notifications.
+- **Tie-breaks in the prompt:** about the owner personally beats topic (→ `important`); selling
+  beats topic (→ `promotions`); job matches are `updates` however well they fit; school events
+  stay in `school`.
+- **Extraction:** announcements of upcoming shows are categorized `events` but should not add
+  Schedule entries unless the owner booked or was invited. A spot check of 6 announcement emails
+  went from 6 with extracted events to 2 after making this explicit; the rest is left to labels.
+- **Consequences:** `prompt_version` v2; `fallback_category` → `updates`; the protected class in
+  eval is `important`; the hybrid calls the LLM for `important`, `school` and `events`. The
+  Gmail-tab baseline now maps Primary → `important`, Social/Forums → `social`. Config validation
+  rejects category references that don't exist. Models trained on the old categories are kept
+  but ignored, so the first model trained on v2 is promoted automatically.
+
 ## Open questions for the owner
 
 1. **The inbox is ~98% automated mail** (200 most recent: 51% Promotions, 42% Updates, 5.5%

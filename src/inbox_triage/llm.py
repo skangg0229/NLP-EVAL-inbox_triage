@@ -1,6 +1,6 @@
 """Prompted LLM triage via a local Ollama model.
 
-One call per email: system prompt (categories, rules, display functions) + two synthetic
+One call per email: system prompt (categories, rules, display functions) + three synthetic
 few-shot examples + the email. Output is constrained to the :class:`TriageOutput` JSON schema
 and validated with Pydantic; on failure we retry once with the validation errors, then give up
 and let the caller fall back to ``show_plain``.
@@ -26,7 +26,7 @@ from inbox_triage.schemas import TriageOutput, make_triage_model
 log = logging.getLogger(__name__)
 
 SYSTEM_TEMPLATE = """\
-You triage emails for one person, the inbox owner. For each email, decide its priority \
+You triage emails for one person, the inbox owner. For each email, decide its \
 category and which display functions the app should use. Answer with JSON only.
 
 ## Categories (choose exactly one)
@@ -42,11 +42,13 @@ category and which display functions the app should use. Answer with JSON only.
 - show_as_thread: true only if the email is part of a back-and-forth conversation between \
 people (shown as chat bubbles). Automated emails are never threads.
 - summary: a 1-2 sentence summary if the body is longer than about 80 words; otherwise null.
-- events: events, appointments, reservations, trips or deadlines that concern the owner, \
-with a specific date. Dates are YYYY-MM-DD, or YYYY-MM-DDTHH:MM when a time is given. \
+- events: events, appointments, reservations, trips or deadlines the owner is personally \
+part of (booked, bought tickets for, invited to, or must meet), with a specific date. An \
+announcement or listing of upcoming shows, games or concerts is not an event for the owner: []. \
+Dates are YYYY-MM-DD, or YYYY-MM-DDTHH:MM when a time is given. \
 Resolve relative dates ("this Friday") using the email's date and weekday. Set end and \
-location to null unless the email states them. Do not create events for marketing offers \
-or sale end dates. Otherwise [].
+location to null unless the email states them. Do not create events for marketing offers or \
+sale end dates. Otherwise [].
 - action_items: concrete tasks the owner should do, with due_date (YYYY-MM-DD) if the email \
 gives one, else null. Marketing calls to action are not tasks. Otherwise [].
 """
@@ -90,8 +92,8 @@ FEW_SHOTS: list[tuple[EmailInput, dict[str, Any]]] = [
             "Let me know by Wednesday so I can book a table.\n\nJamie",
         ),
         {
-            "reason": "A friend invites the owner to dinner and needs an answer by Wednesday.",
-            "category": "needs_action",
+            "reason": "A friend writes to the owner personally and needs an answer by Wednesday.",
+            "category": "important",
             "confidence": 0.9,
             "show_as_thread": False,
             "summary": None,
@@ -121,10 +123,30 @@ FEW_SHOTS: list[tuple[EmailInput, dict[str, Any]]] = [
         ),
         {
             "reason": "A retail promotion with urgent wording but nothing the owner must do.",
-            "category": "low_priority",
+            "category": "promotions",
             "confidence": 0.97,
             "show_as_thread": False,
             "summary": "ShopMart's New Year sale offers 40% off sitewide until midnight tonight.",
+            "events": [],
+            "action_items": [],
+        },
+    ),
+    (
+        EmailInput(
+            sender="Harbor Hall <news@harborhall.example>",
+            recipients=["me"],
+            subject="Just announced: The Lanterns, Sat Mar 13",
+            date=_FEW_SHOT_DATE,
+            body="The Lanterns are coming to Harbor Hall on Saturday, March 13. Doors at 7pm, "
+            "show at 8pm. Presale starts this Thursday at 10am; general sale Friday at 10am. "
+            "See the full spring lineup on our website. Unsubscribe",
+        ),
+        {
+            "reason": "A venue announces a concert: event information, not a discount offer.",
+            "category": "events",
+            "confidence": 0.9,
+            "show_as_thread": False,
+            "summary": None,
             "events": [],
             "action_items": [],
         },

@@ -31,12 +31,12 @@ ALL_TRAIN = {"train": 1.0, "val": 0.0, "test": 0.0}
 
 # email id -> (gmail tab, true label, llm prediction)
 DATA = {
-    "e1": ("CATEGORY_PROMOTIONS", "low_priority", "low_priority"),
-    "e2": ("CATEGORY_PROMOTIONS", "low_priority", "fyi"),
-    "e3": ("CATEGORY_UPDATES", "fyi", "fyi"),
-    "e4": ("CATEGORY_UPDATES", "needs_action", "needs_action"),
-    "e5": ("CATEGORY_PERSONAL", "read_first", "fyi"),
-    "e6": ("CATEGORY_SOCIAL", "low_priority", "low_priority"),
+    "e1": ("CATEGORY_PROMOTIONS", "promotions", "promotions"),
+    "e2": ("CATEGORY_PROMOTIONS", "promotions", "updates"),
+    "e3": ("CATEGORY_UPDATES", "updates", "updates"),
+    "e4": ("CATEGORY_UPDATES", "school", "school"),
+    "e5": ("CATEGORY_PERSONAL", "important", "updates"),
+    "e6": ("CATEGORY_SOCIAL", "promotions", "promotions"),
 }
 
 
@@ -76,7 +76,7 @@ def test_evaluate_stored_llm(conn, cfg) -> None:
     assert result.accuracy.value == pytest.approx(4 / 6)
     assert result.latency_mean_ms == pytest.approx(1002.5)
     assert {e for e, _, _ in result.errors()} == {"e2", "e5"}
-    # Missed read_first (cost 5) + low_priority→fyi (cost 1), over 6 emails.
+    # Missed important (cost 5) + promotions→updates (cost 1), over 6 emails.
     assert result.cost.value == pytest.approx((5 + 1) / 6)
 
 
@@ -90,7 +90,8 @@ def test_specific_spec_and_unknown_spec(conn, cfg) -> None:
 
 def test_gmail_tab_baseline(conn, cfg) -> None:
     result = evaluate(conn, cfg, gmail_tab_baseline(conn, list(cfg.categories)))
-    # Promotions/Social → low_priority (e1, e2, e6 right); Updates/Personal → fyi (e3 right).
+    # Promotions → promotions (e1, e2), Updates → updates (e3), Primary → important (e5) right;
+    # e4 (school) and e6 (Social tab, labeled promotions) wrong.
     assert result.accuracy.value == pytest.approx(4 / 6)
 
 
@@ -99,8 +100,8 @@ def test_majority_baseline_uses_train_labels_only(conn, cfg) -> None:
         majority_baseline(conn)  # every label is in test
     raw = message(plain("x"), msg_id="tr", thread_id="ttr")
     db.upsert_email(conn, parse_message(raw), raw)
-    save_label(conn, "tr", "fyi", seed=1, ratios=ALL_TRAIN)
-    assert majority_baseline(conn).name == "baseline · always fyi"
+    save_label(conn, "tr", "updates", seed=1, ratios=ALL_TRAIN)
+    assert majority_baseline(conn).name == "baseline · always updates"
 
 
 def test_coverage_when_predictions_missing(conn, cfg) -> None:
@@ -130,7 +131,7 @@ def test_compare_and_reports(conn, cfg) -> None:
 
 def test_data_version_changes_with_labels(conn) -> None:
     before = data_version(labeled_split(conn, "test"))
-    conn.execute("UPDATE labels SET category = 'fyi' WHERE email_id = 'e1'")
+    conn.execute("UPDATE labels SET category = 'updates' WHERE email_id = 'e1'")
     assert data_version(labeled_split(conn, "test")) != before
 
 
@@ -138,8 +139,8 @@ def test_self_agreement_flow(conn, cfg) -> None:
     assert relabel_candidates(conn, n=30, min_age_days=7, seed=0) == []  # labels too recent
     candidates = relabel_candidates(conn, n=3, min_age_days=0, seed=0)
     assert len(candidates) == 3
-    save_relabel(conn, candidates[0], "fyi")
+    save_relabel(conn, candidates[0], "updates")
     assert get_label(conn, candidates[0])["category"] == DATA[candidates[0]][1]  # unchanged
     assert candidates[0] not in relabel_candidates(conn, n=3, min_age_days=0, seed=0)
     assert len(relabel_candidates(conn, n=3, min_age_days=0, seed=0)) == 2  # 1 of 3 done
-    assert relabel_pairs(conn) == [(candidates[0], DATA[candidates[0]][1], "fyi")]
+    assert relabel_pairs(conn) == [(candidates[0], DATA[candidates[0]][1], "updates")]

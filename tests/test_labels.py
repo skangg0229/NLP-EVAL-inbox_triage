@@ -60,19 +60,19 @@ def test_split_depends_on_seed() -> None:
 
 def test_same_thread_same_split_and_history_kept() -> None:
     conn = _conn_with([("a", "t1", ("INBOX",)), ("b", "t1", ("INBOX",))])
-    s1 = save_label(conn, "a", "fyi", seed=SEED, ratios=RATIOS)
-    s2 = save_label(conn, "b", "needs_action", seed=SEED, ratios=RATIOS)
+    s1 = save_label(conn, "a", "updates", seed=SEED, ratios=RATIOS)
+    s2 = save_label(conn, "b", "school", seed=SEED, ratios=RATIOS)
     assert s1 == s2 == assign_split("t1", SEED, RATIOS)
 
-    save_label(conn, "a", "read_first", seed=SEED, ratios=RATIOS, source="dashboard")
-    assert get_label(conn, "a")["category"] == "read_first"
+    save_label(conn, "a", "important", seed=SEED, ratios=RATIOS, source="dashboard")
+    assert get_label(conn, "a")["category"] == "important"
     history = conn.execute("SELECT category FROM label_history WHERE email_id='a' ORDER BY id")
-    assert [r[0] for r in history] == ["fyi", "read_first"]
+    assert [r[0] for r in history] == ["updates", "important"]
 
 
 def test_delete_label_keeps_history() -> None:
     conn = _conn_with([("a", "t1", ("INBOX",))])
-    save_label(conn, "a", "fyi", seed=SEED, ratios=RATIOS, seconds_spent=3.5)
+    save_label(conn, "a", "updates", seed=SEED, ratios=RATIOS, seconds_spent=3.5)
     delete_label(conn, "a")
     assert get_label(conn, "a") is None
     row = conn.execute("SELECT seconds_spent FROM label_history").fetchone()
@@ -82,15 +82,15 @@ def test_delete_label_keeps_history() -> None:
 def test_unknown_email_raises() -> None:
     conn = _conn_with([])
     with pytest.raises(KeyError):
-        save_label(conn, "nope", "fyi", seed=SEED, ratios=RATIOS)
+        save_label(conn, "nope", "updates", seed=SEED, ratios=RATIOS)
 
 
 def test_label_counts() -> None:
     conn = _conn_with([("a", "t1", ("INBOX",)), ("b", "t2", ("INBOX",))])
-    save_label(conn, "a", "fyi", seed=SEED, ratios=RATIOS)
-    save_label(conn, "b", "fyi", seed=SEED, ratios=RATIOS)
+    save_label(conn, "a", "updates", seed=SEED, ratios=RATIOS)
+    save_label(conn, "b", "updates", seed=SEED, ratios=RATIOS)
     counts = label_counts(conn)
-    assert sum(c["fyi"] for c in counts.values()) == 2
+    assert sum(c["updates"] for c in counts.values()) == 2
 
 
 def test_queue_excludes_labeled_and_sent_and_puts_rare_first() -> None:
@@ -106,9 +106,9 @@ def test_queue_excludes_labeled_and_sent_and_puts_rare_first() -> None:
         ]
     )
     for email_id in ("p1", "p2", "p3", "done"):
-        _predict(conn, email_id, "low_priority")
-    _predict(conn, "rare", "read_first")
-    save_label(conn, "done", "low_priority", seed=SEED, ratios=RATIOS)
+        _predict(conn, email_id, "promotions")
+    _predict(conn, "rare", "important")
+    save_label(conn, "done", "promotions", seed=SEED, ratios=RATIOS)
 
     queue = labeling_queue(conn, SEED, ("llm", "m", "v1"))
     assert queue[0] == "rare"
@@ -128,7 +128,7 @@ def test_action_done_and_predictor_list() -> None:
             source="llm",
             model_name="m",
             prompt_version="v1",
-            category="needs_action",
+            category="school",
             functions=[
                 {
                     "name": "create_action_item",

@@ -24,7 +24,7 @@ from inbox_triage.pipeline import classify_pending, summarize_predictions
 
 VALID = {
     "reason": "A friend needs an answer.",
-    "category": "needs_action",
+    "category": "school",
     "confidence": 0.9,
     "show_as_thread": False,
     "summary": None,
@@ -71,7 +71,7 @@ def test_system_prompt_lists_categories_and_rules(cfg) -> None:
     prompt = build_system_prompt(cfg)
     for name in cfg.categories:
         assert f"- {name}:" in prompt
-    assert "urgent wording" in prompt
+    assert "Selling beats topic" in prompt
 
 
 def test_render_email_has_weekday_truncation_and_thread_context(cfg) -> None:
@@ -94,9 +94,11 @@ def test_prompt_id_changes_with_prompt(cfg) -> None:
 
 
 def test_few_shots_skipped_if_category_removed(cfg) -> None:
-    cfg.categories.pop("needs_action")
-    roles = [m["role"] for m in build_messages(cfg, _email())]
-    assert roles == ["system", "user", "assistant", "user"]  # only the low_priority example
+    cfg.categories.pop("important")
+    messages = build_messages(cfg, _email())
+    assert [m["role"] for m in messages] == ["system"] + ["user", "assistant"] * 2 + ["user"]
+    shown = [json.loads(m["content"])["category"] for m in messages if m["role"] == "assistant"]
+    assert shown == ["promotions", "events"]  # the "important" dinner example is skipped
 
 
 # ------------------------------------------------------------------------------- retry
@@ -105,7 +107,7 @@ def test_few_shots_skipped_if_category_removed(cfg) -> None:
 def test_valid_first_try(cfg) -> None:
     client = FakeOllama([json.dumps(VALID)])
     result = Triager(cfg, client=client).triage(_email())
-    assert result.output is not None and result.output.category == "needs_action"
+    assert result.output is not None and result.output.category == "school"
     assert result.attempts == 1
     assert result.prompt_tokens == 100 and result.output_tokens == 20
     request = client.requests[0]

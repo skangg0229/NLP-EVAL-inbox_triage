@@ -54,17 +54,17 @@ def test_email_text() -> None:
 def test_splits_never_include_test_threads(cfg) -> None:
     conn = db.connect(":memory:")
     train_t, val_t, test_t = (_thread_in(s, cfg) for s in ("train", "val", "test"))
-    _add(conn, "h_train", train_t, hand="fyi", teacher="low_priority", cfg=cfg)
-    _add(conn, "t_train", train_t, teacher="needs_action", cfg=cfg)
-    _add(conn, "h_val", val_t, hand="read_first", cfg=cfg)
-    _add(conn, "t_val", val_t, teacher="fyi", cfg=cfg)
-    _add(conn, "h_test", test_t, hand="fyi", cfg=cfg)
-    _add(conn, "t_test", test_t, teacher="fyi", cfg=cfg)  # teacher-only, but a test thread
-    _add(conn, "mine", train_t, teacher="fyi", cfg=cfg, sent=True)
+    _add(conn, "h_train", train_t, hand="updates", teacher="promotions", cfg=cfg)
+    _add(conn, "t_train", train_t, teacher="school", cfg=cfg)
+    _add(conn, "h_val", val_t, hand="important", cfg=cfg)
+    _add(conn, "t_val", val_t, teacher="updates", cfg=cfg)
+    _add(conn, "h_test", test_t, hand="updates", cfg=cfg)
+    _add(conn, "t_test", test_t, teacher="updates", cfg=cfg)  # teacher-only, but a test thread
+    _add(conn, "mine", train_t, teacher="updates", cfg=cfg, sent=True)
 
     supervised = build_splits(conn, cfg, "supervised")
     assert {e.email_id for e in supervised.train} == {"h_train"}
-    assert supervised.train[0].label == "fyi"  # hand label, not the teacher's
+    assert supervised.train[0].label == "updates"  # hand label, not the teacher's
     assert {e.email_id for e in supervised.val} == {"h_val"}
 
     distilled = build_splits(conn, cfg, "distilled", TEACHER)
@@ -117,10 +117,10 @@ def test_tiny_training_run_saves_best_model(cfg, tmp_path) -> None:
 
     labels = list(cfg.categories)
     model_dir = _tiny_model_dir(tmp_path / "base", labels)
-    train = [Example(f"e{i}", "lunch hi" if i % 2 else "sale sale", "fyi" if i % 2 else
-                     "low_priority", "train", "hand") for i in range(16)]  # fmt: skip
-    val = [Example("v1", "lunch hi", "fyi", "val", "hand"),
-           Example("v2", "sale sale", "low_priority", "val", "hand")]  # fmt: skip
+    train = [Example(f"e{i}", "lunch hi" if i % 2 else "sale sale", "updates" if i % 2 else
+                     "promotions", "train", "hand") for i in range(16)]  # fmt: skip
+    val = [Example("v1", "lunch hi", "updates", "val", "hand"),
+           Example("v2", "sale sale", "promotions", "val", "hand")]  # fmt: skip
     ccfg = cfg.classifier.model_copy(update={
         "base_model": str(model_dir), "device": "cpu", "epochs": 2, "batch_size": 8,
         "max_length": 16, "learning_rate": 1e-3,
