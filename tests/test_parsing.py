@@ -83,6 +83,19 @@ def test_addresses_date_labels_snippet() -> None:
     assert email.snippet == "Tom & Jerry's"
 
 
+def test_sender_name_with_comma_round_trips() -> None:
+    from email.utils import parseaddr
+
+    email = parse_message(message(plain("hi"), sender='"Uni, Grad School" <info@uni.example>'))
+    assert email.sender == '"Uni, Grad School" <info@uni.example>'
+    assert parseaddr(email.sender) == ("Uni, Grad School", "info@uni.example")
+
+
+def test_non_ascii_sender_name_stays_readable() -> None:
+    email = parse_message(message(plain("hi"), sender="=?UTF-8?B?7Lm07Lm07Jik7Y6Y7J20?= <a@b.kr>"))
+    assert email.sender == "카카오페이 <a@b.kr>"
+
+
 # ------------------------------------------------------------------------ HTML → text
 
 

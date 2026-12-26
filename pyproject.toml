@@ -13,7 +13,9 @@ dependencies = [
     "ollama>=0.5",      # local LLM client (Phase 0+)
     "pydantic>=2.7",    # config + strict LLM output validation
     "pyyaml>=6.0",      # config.yaml
+    "streamlit>=1.40",  # local dashboard and labeling UI (Phase 3)
     "torch>=2.5",       # MPS check now; classifier training in Phase 5
+    "transformers>=4.46", # encoder classifier fine-tuning (Phase 5)
 ]
 
 [dependency-groups]

@@ -244,3 +244,7 @@ client_secret*.json
 
 # Streamlit local secrets
 .streamlit/secrets.toml
+
+# Local dev-server launch configs (contain machine-specific paths)
+.claude/launch.json
+.claude/settings.local.json

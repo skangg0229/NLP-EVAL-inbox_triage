@@ -23,7 +23,10 @@ llm:
   think: false             # disable Qwen3's reasoning mode: faster, and we only want the JSON
   structured_output: true  # constrain decoding to the Pydantic JSON schema (Ollama `format=`)
   max_retries: 1           # retry once with the validation error, then fall back to show_plain
-  prompt_version: v0       # recorded in every prediction and eval report
+  prompt_version: v1       # label for the prompt; a hash of the rendered prompt is appended
+  max_body_chars: 3000     # email body is truncated to this before prompting
+  timeout_s: 180           # per-request timeout
+  fallback_category: fyi   # used (and flagged invalid) when output can't be validated
 
 # Priority categories: exactly one per email. Edit freely; descriptions go into the prompt.
 categories:
@@ -33,6 +36,18 @@ categories:
   fyi: Worth knowing, no action needed.
   low_priority: Newsletters, promotions, automated notifications.
 
+# Tie-break rules added to the prompt after the category definitions.
+triage_rules:
+  - Marketing, promotions, newsletters and social-network notifications are low_priority, even
+    when they use urgent wording ("final hours", "act now").
+  - Choose needs_action when the owner personally must do something concrete (reply, pay, sign,
+    submit, confirm, fix a problem). Marketing calls to action ("shop now", "apply") don't count.
+  - Choose event_info when the main content is a specific event, appointment, reservation, trip
+    or deadline that concerns the owner personally.
+  - Choose read_first only for important, time-sensitive messages written by real people the
+    owner knows, or urgent problems with the owner's accounts, money or security.
+  - Routine receipts, confirmations and account notices that need no action are fyi.
+
 # Display functions the LLM may choose (one or more per email).
 display_functions:
   - show_as_thread
@@ -41,8 +56,55 @@ display_functions:
   - summarize
   - show_plain
 
+labeling:
+  # Each thread gets a split from a seeded hash of its id, independent of its label, so the
+  # test set can't be picked by looking at emails. Ratios must sum to 1.
+  split_seed: 13
+  split_ratios:
+    train: 0.55
+    val: 0.15
+    test: 0.30
+  show_llm_suggestion: false  # showing the LLM's guess while labeling biases labels toward it
+  relabel_count: 30           # self-agreement: re-label this many test emails...
+  relabel_min_age_days: 7     # ...at least this long after first labeling them
+
+eval:
+  # Cost-weighted error: missing an important email is worse than a false alarm.
+  important_categories: [read_first, needs_action]
+  miss_cost: 5.0          # an important email predicted as anything else
+  false_alarm_cost: 1.0   # an unimportant email predicted as important
+  other_error_cost: 1.0   # any other mistake
+  bootstrap_samples: 2000
+  seed: 0
+  min_test_size: 150      # the plan's minimum hand-labeled test set
+  n_error_examples: 25    # misclassified examples listed in each report
+
 classifier:
-  base_model: distilbert-base-uncased
-  max_length: 512
+  # Multilingual because some email is in Korean (distilbert-base-uncased is English-only).
+  base_model: distilbert-base-multilingual-cased
+  max_length: 256          # tokens of "From + Subject + body" fed to the encoder
+  max_body_chars: 2000     # body characters kept before tokenizing
   batch_size: 16
-  device: mps
+  device: mps              # Apple GPU; falls back to cpu if unavailable
+  epochs: 5
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  patience: 2              # early stopping: epochs without val macro-F1 improvement
+  class_weighting: sqrt_inverse  # none | inverse | sqrt_inverse (counters class imbalance)
+  teacher_weight: 1.0      # loss weight of LLM-labeled examples relative to hand labels
+  min_hand_val: 30         # fewer hand-labeled val emails → early-stop on teacher-labeled val
+  seed: 13
+
+hybrid:
+  # Phase 6: the classifier picks the category for every email (fast); the LLM is only called
+  # for display functions/extraction on categories that need it, or when the classifier is unsure.
+  llm_categories: [needs_action, event_info]
+  long_thread: 3              # threads with this many messages also get the LLM (chat view)
+  confidence_threshold: 0.6   # below this, the LLM decides the category too (0 = never)
+
+retrain:
+  # Phase 7: a new classifier replaces the current one only if it's not worse on the test set.
+  mode: distilled             # supervised | distilled
+  min_test_labels: 30         # refuse to promote without enough test labels to compare
+  tolerance: 0.0              # allowed macro-F1 drop (0 = must be at least as good)
+

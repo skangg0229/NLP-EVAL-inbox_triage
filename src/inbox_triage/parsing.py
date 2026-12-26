@@ -27,7 +27,7 @@ from typing import Any
 from bs4 import BeautifulSoup, Tag
 
 # Bump when the cleaning logic changes, so stored rows record which parser produced them.
-PARSER_VERSION = "2"  # v2: drop hidden preheader elements
+PARSER_VERSION = "3"  # v2: drop hidden preheaders; v3: quote names with commas
 
 LOG_PREVIEW_CHARS = 100
 
@@ -267,8 +267,20 @@ def clean_body(plain: str | None, html_body: str | None) -> str:
 # ------------------------------------------------------------------------ whole message
 
 
+_ADDRESS_SPECIALS = re.compile(r'[,;:<>@"()\[\]\\]')
+
+
 def _format_address(name: str, addr: str) -> str:
-    return f"{name} <{addr}>" if name else addr
+    """``Name <addr>``, quoting the name if it contains commas etc. so it parses back.
+
+    (``email.utils.formataddr`` would RFC 2047-encode non-ASCII names, which is unreadable.)
+    """
+    if not name:
+        return addr
+    if _ADDRESS_SPECIALS.search(name):
+        escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+        name = f'"{escaped}"'
+    return f"{name} <{addr}>"
 
 
 def parse_message(message: dict[str, Any]) -> ParsedEmail:

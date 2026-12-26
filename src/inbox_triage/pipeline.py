@@ -1,18 +1,25 @@
-"""End-to-end steps: fetch → parse → store (Phase 1). Classification is added in Phase 2."""
+"""End-to-end steps: fetch → parse → store (Phase 1), then classify → extract → store (Phase 2)."""
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
+import statistics
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from googleapiclient.errors import HttpError
 
 from inbox_triage import db, gmail_client
+from inbox_triage.config import Config
+from inbox_triage.llm import EmailInput, LLMResult, Triager
 from inbox_triage.parsing import parse_message
+from inbox_triage.schemas import fallback_calls, to_function_calls
 
 log = logging.getLogger(__name__)
 
@@ -108,3 +115,148 @@ def reparse_all(conn: sqlite3.Connection) -> FetchStats:
     conn.commit()
     stats.seconds = time.perf_counter() - start
     return stats
+
+
+# ------------------------------------------------------------------------- classification
+
+
+def email_input_from_row(conn: sqlite3.Connection, row: sqlite3.Row) -> tuple[EmailInput, int]:
+    """Build the LLM input for a stored email, with earlier thread messages as context."""
+    thread = db.get_thread(conn, row["thread_id"])
+    position = next((i for i, r in enumerate(thread) if r["id"] == row["id"]), 0) + 1
+    previous = [
+        ("me" if '"SENT"' in r["gmail_labels"] else r["sender"], r["body_text"])
+        for r in thread[: position - 1]
+    ]
+    email = EmailInput(
+        sender=row["sender"],
+        recipients=json.loads(row["recipients"]),
+        subject=row["subject"],
+        date=datetime.fromisoformat(row["date"]).astimezone(),  # owner's local time zone
+        body=row["body_text"],
+        position=position,
+        thread_size=len(thread),
+        previous=previous,
+    )
+    return email, len(thread)
+
+
+def prediction_from_result(
+    cfg: Config, triager: Triager, row: sqlite3.Row, result: LLMResult, thread_size: int
+) -> db.Prediction:
+    """Turn an LLM result into a stored prediction, falling back to show_plain if invalid."""
+    common = {
+        "email_id": row["id"],
+        "source": "llm",
+        "model_name": cfg.llm.model,
+        "prompt_version": triager.prompt_id,
+        "attempts": result.attempts,
+        "latency_ms": result.latency_ms,
+        "prompt_tokens": result.prompt_tokens,
+        "output_tokens": result.output_tokens,
+    }
+    if result.output is None:
+        return db.Prediction(
+            **common,
+            category=cfg.llm.fallback_category,
+            functions=fallback_calls(row["id"]),
+            valid=False,
+            error=result.error,
+        )
+    out = result.output
+    return db.Prediction(
+        **common,
+        category=out.category,
+        confidence=out.confidence,
+        reason=out.reason,
+        functions=to_function_calls(out, row["id"], row["thread_id"], thread_size),
+    )
+
+
+def classify_pending(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    triager: Triager,
+    limit: int | None = None,
+    on_result: Callable[[int, int, db.Prediction], None] | None = None,
+) -> int:
+    """Run the LLM over every email it hasn't processed yet (for this model + prompt).
+
+    Each prediction is committed as it's made, so an interrupted run resumes where it stopped.
+    Returns the number of emails processed.
+    """
+    rows = db.emails_without_prediction(conn, "llm", cfg.llm.model, triager.prompt_id)
+    rows = rows[:limit] if limit is not None else rows
+    for i, row in enumerate(rows, start=1):
+        email, thread_size = email_input_from_row(conn, row)
+        result = triager.triage(email)
+        prediction = prediction_from_result(cfg, triager, row, result, thread_size)
+        if not prediction.valid:
+            log.warning("Email %s: invalid output after %d attempts (%s); fell back to show_plain",
+                        row["id"], result.attempts, result.error)  # fmt: skip
+        db.save_prediction(conn, prediction)
+        conn.commit()
+        if on_result:
+            on_result(i, len(rows), prediction)
+    return len(rows)
+
+
+@dataclass
+class PredictionSummary:
+    """Aggregate stats for one predictor's stored predictions."""
+
+    n: int
+    first_try_valid: int  # valid on the first attempt
+    final_invalid: int  # still invalid after retries (fell back)
+    latency_mean_ms: float
+    latency_median_ms: float
+    latency_p90_ms: float
+    mean_prompt_tokens: float
+    mean_output_tokens: float
+    categories: Counter[str]
+    functions: Counter[str]
+
+    def format(self) -> str:
+        """Human-readable report."""
+        if not self.n:
+            return "No predictions yet."
+        first_try_fail = 100 * (self.n - self.first_try_valid) / self.n
+        lines = [
+            f"Emails:                 {self.n}",
+            f"Valid on first try:     {self.first_try_valid} ({100 - first_try_fail:.1f}%)",
+            f"JSON failure rate:      {first_try_fail:.1f}% first try, "
+            f"{100 * self.final_invalid / self.n:.1f}% after retry",
+            f"Latency per email:      mean {self.latency_mean_ms / 1000:.1f}s, "
+            f"median {self.latency_median_ms / 1000:.1f}s, p90 {self.latency_p90_ms / 1000:.1f}s",
+            f"Tokens per email:       {self.mean_prompt_tokens:.0f} prompt, "
+            f"{self.mean_output_tokens:.0f} output",
+            "Categories:             "
+            + ", ".join(f"{c} {k}" for c, k in self.categories.most_common()),
+            "Display functions:      "
+            + ", ".join(f"{f} {k}" for f, k in self.functions.most_common()),
+        ]
+        return "\n".join(lines)
+
+
+def summarize_predictions(
+    conn: sqlite3.Connection, source: str, model_name: str, prompt_version: str = ""
+) -> PredictionSummary:
+    """Compute latency, failure-rate and distribution stats for one predictor."""
+    rows = db.get_predictions(conn, source, model_name, prompt_version)
+    latencies = sorted(r["latency_ms"] for r in rows if r["latency_ms"] is not None) or [0]
+    functions: Counter[str] = Counter()
+    for r in rows:
+        functions.update(call["name"] for call in json.loads(r["functions_json"]))
+    n = len(rows)
+    return PredictionSummary(
+        n=n,
+        first_try_valid=sum(r["valid"] and r["attempts"] == 1 for r in rows),
+        final_invalid=sum(not r["valid"] for r in rows),
+        latency_mean_ms=statistics.fmean(latencies),
+        latency_median_ms=statistics.median(latencies),
+        latency_p90_ms=latencies[int(0.9 * (len(latencies) - 1))],
+        mean_prompt_tokens=statistics.fmean([r["prompt_tokens"] or 0 for r in rows] or [0]),
+        mean_output_tokens=statistics.fmean([r["output_tokens"] or 0 for r in rows] or [0]),
+        categories=Counter(r["category"] for r in rows),
+        functions=functions,
+    )
