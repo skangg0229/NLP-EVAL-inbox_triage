@@ -16,6 +16,8 @@ from inbox_triage.labels import list_predictors
 Predictor = tuple[str, str, str]  # (source, model_name, prompt_version)
 
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+\-.!|$<>~])")
+# Web links in email text: kept clickable instead of escaped character by character.
+_URL = re.compile(r"https?://[^\s<>\"'\])]+[^\s<>\"'\]).,;:!?]")
 
 
 @st.cache_resource
@@ -43,6 +45,16 @@ def md_escape(text: str) -> str:
     return _MD_SPECIAL.sub(r"\\\1", text)
 
 
+def md_escape_links(text: str) -> str:
+    """Like :func:`md_escape`, but web links become clickable ``<https://…>`` autolinks."""
+    out, last = [], 0
+    for m in _URL.finditer(text):
+        out += [md_escape(text[last : m.start()]), f"<{m.group(0)}>"]
+        last = m.end()
+    out.append(md_escape(text[last:]))
+    return "".join(out)
+
+
 def sender_name(sender: str) -> str:
     """``Jamie Lee <jamie@x.com>`` → ``Jamie Lee`` (or the address if there's no name)."""
     name, addr = parseaddr(sender)
@@ -58,29 +70,38 @@ def body_markdown(text: str) -> str:
     """Email text as escaped Markdown: each line is a line break; blank lines are collapsed."""
     if not text:
         return "_(empty body)_"
-    paragraphs = [p.replace("\n", "  \n") for p in md_escape(text).split("\n\n")]
+    paragraphs = [p.replace("\n", "  \n") for p in md_escape_links(text).split("\n\n")]
     return "  \n".join(paragraphs)
 
 
-def predictor_label(p: tuple[str, str, str, int]) -> str:
-    """Human-readable predictor name for the selector: (source, model, prompt, n)."""
-    source, model, prompt_version, n = p
+def predictor_label(p: Predictor, n: int | None = None) -> str:
+    """Human-readable predictor name for the selector."""
+    source, model, prompt_version = p
     prompt = f" · prompt {prompt_version}" if prompt_version else ""
-    return f"{source} · {model}{prompt} ({n} emails)"
+    count = f" ({n} emails)" if n is not None else ""
+    return f"{source} · {model}{prompt}{count}"
 
 
 def choose_predictor(conn: sqlite3.Connection) -> Predictor | None:
-    """Sidebar selector over every predictor with stored predictions (newest first)."""
-    # Plain tuples: Streamlit copies widget options, and sqlite3.Row can't be copied.
-    predictors = [
-        (p["source"], p["model_name"], p["prompt_version"], p["n"]) for p in list_predictors(conn)
-    ]
-    if not predictors:
+    """Sidebar selector over every predictor with stored predictions.
+
+    The options are the predictors alone, in a fixed order: email counts (shown in the label)
+    change while a run is in progress, and changing options would reset the user's choice.
+    The most recent run is selected the first time.
+    """
+    rows = list_predictors(conn)  # most recently used first
+    if not rows:
         return None
-    source, model, prompt_version, _ = st.sidebar.selectbox(
+    # Plain tuples: Streamlit copies widget options, and sqlite3.Row can't be copied.
+    counts = {(r["source"], r["model_name"], r["prompt_version"]): r["n"] for r in rows}
+    newest = next(iter(counts))
+    options = sorted(counts)
+    if st.session_state.get("predictor") not in counts:
+        st.session_state["predictor"] = newest
+    return st.sidebar.selectbox(
         "Predictions from",
-        predictors,
-        format_func=predictor_label,
+        options,
+        key="predictor",
+        format_func=lambda p: predictor_label(p, counts.get(p)),
         help="Which model's predictions to show. New runs appear here automatically.",
     )
-    return source, model, prompt_version
