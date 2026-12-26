@@ -100,7 +100,7 @@ classifier:
   max_body_chars: 2000     # body characters kept before tokenizing
   batch_size: 16
   device: mps              # Apple GPU; falls back to cpu if unavailable
-  epochs: 5
+  epochs: 10
   learning_rate: 3.0e-5
   weight_decay: 0.01
   patience: 2              # early stopping: epochs without val macro-F1 improvement

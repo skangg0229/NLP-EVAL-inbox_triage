@@ -152,6 +152,40 @@ Newest phase last.
   rejects category references that don't exist. Models trained on the old categories are kept
   but ignored, so the first model trained on v2 is promoted automatically.
 
+## First evaluation against hand labels (2026-12-26)
+
+- **Labels:** 514 hand labels (train 294, val 63, test 157). Test: promotions 64, updates 48,
+  social 28, important 9, events 8, school 0 (the owner labeled every LLM "school" email as
+  promotions or updates: grad-school recruiting is selling).
+- **Labeling bug:** the labeling page recomputed the front of the queue on each click while a
+  classify run re-sorted it, so some labels landed on the wrong email (fixed in `3540ce7`).
+  Labels saved within 15 s of their email's prediction agree with the LLM 37% of the time
+  versus 89% otherwise; on test, 26 such labels agree 19%. Results are reported on all 157 test
+  labels and on the 131 "clean" ones; the owner chose to keep the suspect labels for now.
+- **Training:** the 5-epoch cap stopped training while val macro-F1 was still rising; 10 epochs
+  (early stopping, patience 2) raised distilled test macro-F1 from 0.553 to 0.611.
+
+| Predictor (clean test, n=131) | Accuracy | Macro-F1 | Cost-weighted error | Important recall |
+|---|---|---|---|---|
+| LLM (qwen3:8b, prompt v2) | 81.7% | 83.6% | 0.183 | 7/7 |
+| Hybrid (supervised + LLM) | 80.2% | 76.1% | 0.351 | 2/7 |
+| Classifier, supervised | 78.6% | 65.3% | 0.397 | 1/7 |
+| Classifier, distilled | 77.9% | 66.8% | 0.405 | 1/7 |
+| Gmail-tab baseline | 79.4% | 63.8% | 0.298 | 4/7 |
+
+(All 157 test labels: LLM 71.3% / 72.8% macro-F1, hybrid 73.9% / 70.9%.)
+
+- **Reading:** the LLM is clearly best on the classes that matter; accuracy alone barely
+  separates anything from Gmail's own tabs because promotions and updates dominate. The
+  classifiers have 10 important training examples and miss almost all important mail with high
+  confidence, so the hybrid's confidence routing doesn't send those emails to the LLM. LLM vs
+  hybrid accuracy is not significantly different (McNemar p = 0.82), but the cost-weighted error
+  roughly doubles. The tiny important/events supports make every per-class number very noisy.
+- **Next:** route to the LLM by the classifier's probability of `important` (cost-sensitive
+  routing) and/or Gmail's Primary tab, not only its top-class confidence; more important
+  examples (targeted fetch). Any prompt change for the grad-school-recruiting confusion must be
+  checked on train/val, not on these test errors.
+
 ## Open questions for the owner
 
 1. **The inbox is ~98% automated mail** (200 most recent: 51% Promotions, 42% Updates, 5.5%
