@@ -20,13 +20,13 @@ gitignored.
 | Phase | What | Status |
 |---|---|---|
 | 0 | Setup and sanity checks | done |
-| 1 | Fetch and parse Gmail | |
-| 2 | Prompted LLM pipeline | |
-| 3 | Streamlit UI and labeling | |
-| 4 | Evaluation harness | |
-| 5 | Supervised and distilled classifiers | |
-| 6 | Hybrid pipeline | |
-| 7 | Feedback loop | |
+| 1 | Fetch and parse Gmail | done |
+| 2 | Prompted LLM pipeline | done |
+| 3 | Streamlit UI and labeling | done |
+| 4 | Evaluation harness | done (waiting on hand labels for real numbers) |
+| 5 | Supervised and distilled classifiers | done (distilled runs now; supervised needs labels) |
+| 6 | Hybrid pipeline | done |
+| 7 | Feedback loop | done |
 | 8 | (optional) LoRA fine-tune with MLX | |
 
 ## Requirements
@@ -97,6 +97,135 @@ This checks the Python version, the config file, PyTorch's access to the Apple G
 the Ollama server is running and has the model, that the model returns schema-valid JSON, and that
 secrets are gitignored. A missing `credentials.json` is reported as a warning until Phase 1.
 
+## Usage
+
+### Everyday use
+
+```bash
+uv run scripts/sync.py                              # fetch new mail and triage it
+uv run streamlit run src/inbox_triage/ui/app.py     # open the dashboard
+```
+
+`sync.py` uses the hybrid pipeline once a classifier is trained (`scripts/retrain.py`), and the
+LLM alone before that. The sections below cover each step on its own.
+
+### Fetch email (Phase 1)
+
+```bash
+uv run scripts/fetch.py            # 200 most recent inbox messages + their full threads
+uv run scripts/fetch.py --limit 50
+```
+
+The first run opens a browser to sign in to Google with read-only access, and saves `token.json`.
+Re-running is safe: messages are keyed by Gmail id and updated in place, never duplicated. The
+database keeps each message's raw Gmail data, so after a parser change you can re-parse
+everything offline with `uv run scripts/reparse.py`.
+
+### Look at the data
+
+```bash
+uv run scripts/inspect_db.py                  # latest emails, one line each
+uv run scripts/inspect_db.py --stats          # inbox profile: tabs, senders, threads, lengths
+uv run scripts/inspect_db.py --id MSG_ID      # one email's full cleaned text
+uv run scripts/inspect_db.py --thread THREAD_ID
+```
+
+### How emails are cleaned
+
+`parsing.py` decodes each MIME part with its declared charset, prefers the HTML body, and removes
+quoted replies structurally (Gmail, Apple Mail and Outlook quote containers) before converting to
+text. It then removes remaining quotes with line rules ("On … wrote:", `>` lines, Outlook
+"Original Message" headers) and signatures (`-- ` delimiter, "Sent from my iPhone"). The rules
+favour precision: when unsure, text is kept. Forwarded messages are kept, because the forwarded
+content is usually the point.
+
+### Classify with the local LLM (Phase 2)
+
+```bash
+uv run scripts/classify.py            # every email not yet processed by this model + prompt
+uv run scripts/classify.py --limit 10
+uv run scripts/classify.py --stats    # JSON failure rate, latency, category counts
+```
+
+Each email gets one LLM call returning JSON constrained to a Pydantic schema: a short reason, a
+category, a confidence, and which display functions to use (summary, events, action items,
+thread view). Invalid output is retried once with the validation error, then falls back to
+`show_plain`. Predictions are keyed by model and prompt (version label + hash of the rendered
+prompt), so changing either re-processes everything, and an interrupted run resumes.
+
+### Browse and label (Phase 3)
+
+```bash
+uv run streamlit run src/inbox_triage/ui/app.py
+```
+
+- **Dashboard:** one tab per category plus Schedule and To-dos. Each email is rendered by its
+  display functions (summary, events, checklist, chat bubbles, or plain text), with a dropdown
+  to correct its category. Corrections are saved as labels.
+- **Labeling:** unlabeled emails one at a time. Keys `1`–`6` choose a category, `S` skips,
+  `U` undoes. Emails the model thinks are rare come first. The model's suggestion is hidden by
+  default so it doesn't bias your labels.
+
+Each labeled email is assigned to train/val/test by a seeded hash of its thread id. See
+[docs/decisions.md](docs/decisions.md) for why.
+
+To try the app against a copy of the database, point it at another config:
+`INBOX_TRIAGE_CONFIG=/path/to/config.yaml uv run streamlit run src/inbox_triage/ui/app.py`.
+
+### Evaluate (Phase 4)
+
+Label emails first (the test split needs ≥150 labels for trustworthy numbers), then:
+
+```bash
+uv run evals/build_test_set.py                 # labels per split and category, warnings
+uv run evals/build_test_set.py --freeze        # write data/test_set_<version>.json
+uv run evals/run_eval.py --list                # predictors with stored predictions
+uv run evals/run_eval.py -p llm -p baseline:gmail_tab -p baseline:majority
+uv run evals/run_eval.py --compare llm hybrid  # paired: McNemar + bootstrap of the difference
+uv run evals/self_agreement.py                 # Cohen's kappa of my own re-labels
+```
+
+Reports (accuracy, macro-F1, cost-weighted error, each with a 95% bootstrap CI, per-class
+scores, confusion matrix and misclassified examples) are written to `evals/reports/`.
+
+### Train the classifier (Phase 5)
+
+```bash
+uv run scripts/train_classifier.py --mode distilled --dry-run   # show the training data
+uv run scripts/train_classifier.py --mode distilled             # LLM labels + hand labels
+uv run scripts/train_classifier.py --mode supervised            # hand labels only
+```
+
+Fine-tunes `distilbert-base-multilingual-cased` on the Apple GPU. Emails in test-split threads
+are never used for training, even with LLM labels. The model and `metadata.json` go to
+`models/<name>/`, and its predictions are stored like any other predictor's.
+
+### Hybrid pipeline (Phase 6)
+
+```bash
+uv run scripts/hybrid.py            # every email not yet processed by this classifier + LLM
+uv run scripts/hybrid.py --stats    # routes taken, latency
+```
+
+The classifier picks every category in milliseconds. The LLM is only called for emails that need
+extraction (`important`, `school`, `events`), long threads, when the classifier's confidence is
+below 0.6, or when the email might be important although the classifier says otherwise (some
+probability of `important`, Gmail's Primary tab, or no unsubscribe header). In the last two cases
+the LLM decides the category. Settings are under `hybrid:` in `config.yaml`.
+
+### Retrain from corrections (Phase 7)
+
+```bash
+uv run scripts/retrain.py           # train on all labels, promote only if not worse on test
+uv run scripts/retrain.py --status  # trained models; * marks the current one
+uv run scripts/retrain.py --promote NAME   # re-check a trained model, e.g. after labeling
+```
+
+Corrections made on the dashboard are saved as labels, so they are part of the next retrain.
+A new model replaces the current one only if its test macro-F1 is at least as good. Until there
+are enough test labels, the validation emails decide instead and the promotion is marked
+provisional. Each run writes `models/<name>/retrain.md`.
+
 ### Run the tests
 
 ```bash
@@ -109,9 +238,20 @@ uv run pytest
 config.yaml              # all tunable settings: model, categories, paths, batch sizes
 src/inbox_triage/
   config.py              # typed config loader
-  classifier/            # Phase 5: dataset building, training, inference
-  ui/                    # Phase 3: Streamlit app
-evals/                   # Phase 4: test set, eval runner, reports (gitignored)
+  gmail_client.py        # read-only Gmail API access
+  parsing.py             # MIME/HTML → clean text, quote and signature stripping
+  db.py                  # SQLite schema and queries
+  schemas.py             # Pydantic models for LLM output and display functions
+  llm.py                 # prompt, few-shot examples, Ollama call with validation + retry
+  pipeline.py            # fetch → parse → store → classify
+  labels.py              # train/val/test splits, labels, labeling queue
+  evaluation/            # Phase 4: metrics, predictors and baselines, reports
+  classifier/            # Phase 5: dataset building, training, inference, model registry
+  hybrid.py              # Phase 6: classifier category + LLM where needed
+  retrain.py             # Phase 7: retrain on corrections, promote if not worse
+  ui/                    # Streamlit dashboard and labeling mode
+docs/decisions.md        # design decisions and open questions
+evals/                   # Phase 4: test-set status, eval runner, reports (gitignored)
 scripts/                 # command-line entry points
 tests/                   # pytest suite (synthetic data only, never real email)
 data/, models/           # local only, gitignored

@@ -11,7 +11,8 @@ paths:
 gmail:
   scopes:
     - https://www.googleapis.com/auth/gmail.readonly
-  fetch_limit: 200
+  fetch_limit: 200       # most recent messages matching `query`; their full threads are also fetched
+  query: in:inbox        # Gmail search syntax (in:inbox includes the Promotions/Social tabs)
 
 llm:
   model: qwen3:8b          # any Ollama tag; alternative: llama3.1:8b
@@ -22,15 +23,44 @@ llm:
   think: false             # disable Qwen3's reasoning mode: faster, and we only want the JSON
   structured_output: true  # constrain decoding to the Pydantic JSON schema (Ollama `format=`)
   max_retries: 1           # retry once with the validation error, then fall back to show_plain
-  prompt_version: v0       # recorded in every prediction and eval report
+  prompt_version: v2       # label for the prompt; a hash of the rendered prompt is appended
+  max_body_chars: 3000     # email body is truncated to this before prompting
+  timeout_s: 180           # per-request timeout
+  fallback_category: updates  # used (and flagged invalid) when output can't be validated
 
-# Priority categories: exactly one per email. Edit freely; descriptions go into the prompt.
+# Categories: exactly one per email; each becomes a dashboard tab, in this order. Edit freely;
+# descriptions and rules go into the prompt. Events and to-dos are extracted separately
+# (Schedule and To-dos tabs), whatever the category.
 categories:
-  read_first: Important and time-sensitive, from people I care about.
-  needs_action: I need to reply, do, sign, pay or decide something.
-  event_info: Invitations, schedules, meeting details, deadlines.
-  fyi: Worth knowing, no action needed.
-  low_priority: Newsletters, promotions, automated notifications.
+  important: Needs my attention. Written to me personally by a real person, or about my own
+    accounts, money, security, job applications, legal or government matters, or an emergency.
+  school: My courses, university and program notices, academic events and deadlines, test prep,
+    scholarships.
+  events: Concerts, shows, sports, festivals, meetups and other events, tickets, reservations
+    and event announcements (not school events).
+  social: Notifications from social networks, communities and apps (posts, invitations, profile
+    views, friend activity, streaks, game moves).
+  updates: Useful automated information, no attention needed. Receipts, orders and shipping,
+    routine account notices and statements, saved-search results (homes, jobs), job alerts,
+    exchange rates, informational newsletters, terms and privacy notices.
+  promotions: Pure advertising. The email exists to sell me something (sales, discounts,
+    offers, product launches, upgrade pitches).
+
+# Tie-break rules added to the prompt after the category definitions.
+triage_rules:
+  - About the owner personally beats topic. A real person writing to the owner, the owner's own
+    job application or interview, a payment sent or received, a bill due, a security or login
+    alert, or a problem with the owner's account is important, whoever sends it.
+  - Selling beats topic. A sale or offer from a school, bank, events site or job board is
+    promotions. Urgent wording ("final hours", "act now") does not make an email important.
+  - If an email gives useful information, it is not promotions. Only active advertising is.
+    When unsure between updates and promotions, ask whether its main purpose is to make the
+    owner buy something.
+  - Event announcements, lineups, tickets and reservations are events. A discount on tickets
+    is promotions. Events from the owner's school are school.
+  - Job alerts, job matches and job recommendations are updates, however well they fit the
+    owner. Only messages about an application the owner already sent (replies, interviews,
+    offers, rejections) are important. LinkedIn posts, invitations and profile views are social.
 
 # Display functions the LLM may choose (one or more per email).
 display_functions:
@@ -40,8 +70,61 @@ display_functions:
   - summarize
   - show_plain
 
+labeling:
+  # Each thread gets a split from a seeded hash of its id, independent of its label, so the
+  # test set can't be picked by looking at emails. Ratios must sum to 1.
+  split_seed: 13
+  split_ratios:
+    train: 0.55
+    val: 0.15
+    test: 0.30
+  show_llm_suggestion: false  # showing the LLM's guess while labeling biases labels toward it
+  relabel_count: 30           # self-agreement: re-label this many test emails...
+  relabel_min_age_days: 7     # ...at least this long after first labeling them
+
+eval:
+  # Cost-weighted error: missing an important email is worse than a false alarm.
+  important_categories: [important]
+  miss_cost: 5.0          # an important email predicted as anything else
+  false_alarm_cost: 1.0   # an unimportant email predicted as important
+  other_error_cost: 1.0   # any other mistake
+  bootstrap_samples: 2000
+  seed: 0
+  min_test_size: 150      # the plan's minimum hand-labeled test set
+  n_error_examples: 25    # misclassified examples listed in each report
+
 classifier:
-  base_model: distilbert-base-uncased
-  max_length: 512
+  # Multilingual because some email is in Korean (distilbert-base-uncased is English-only).
+  base_model: distilbert-base-multilingual-cased
+  max_length: 256          # tokens of "From + Subject + body" fed to the encoder
+  max_body_chars: 2000     # body characters kept before tokenizing
   batch_size: 16
-  device: mps
+  device: mps              # Apple GPU; falls back to cpu if unavailable
+  epochs: 10
+  learning_rate: 3.0e-5
+  weight_decay: 0.01
+  patience: 2              # early stopping: epochs without val macro-F1 improvement
+  class_weighting: sqrt_inverse  # none | inverse | sqrt_inverse (counters class imbalance)
+  teacher_weight: 1.0      # loss weight of LLM-labeled examples relative to hand labels
+  min_hand_val: 30         # fewer hand-labeled val emails → early-stop on teacher-labeled val
+  seed: 13
+
+hybrid:
+  # Phase 6: the classifier picks the category for every email (fast); the LLM is only called
+  # for display functions/extraction on categories that need it, or when the classifier is unsure.
+  llm_categories: [important, school, events]
+  long_thread: 3              # threads with this many messages also get the LLM (chat view)
+  confidence_threshold: 0.6   # below this, the LLM decides the category too (0 = never)
+  # "Might be important" checks: the classifier misses rare important mail with high confidence,
+  # so these also send an email to the LLM (which then decides the category). Important means
+  # eval.important_categories. Chosen on the validation split, never on test.
+  protect_threshold: 0.1      # classifier's probability of an important category (1 = off)
+  primary_tab: true           # Gmail put it in the Primary tab
+  no_unsubscribe: true        # no List-Unsubscribe header: personal or transactional mail
+
+retrain:
+  # Phase 7: a new classifier replaces the current one only if it's not worse on the test set.
+  mode: distilled             # supervised | distilled
+  min_test_labels: 30         # refuse to promote without enough test labels to compare
+  tolerance: 0.0              # allowed macro-F1 drop (0 = must be at least as good)
+
