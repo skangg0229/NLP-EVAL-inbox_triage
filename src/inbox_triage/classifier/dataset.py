@@ -47,7 +47,7 @@ class DatasetSplits:
 
     train: list[Example]
     val: list[Example]
-    val_source: str  # "hand" or "hand+teacher"
+    val_source: str  # "hand", "hand+teacher" or "teacher"
     data_version: str
 
     def summary(self) -> str:
@@ -118,6 +118,6 @@ def build_splits(
         val, val_source = hand_val, "hand"
     else:
         val = hand_val + [e for e in teacher_examples if e.split == "val"]
-        val_source = "hand+teacher"
+        val_source = "hand+teacher" if hand_val else "teacher"
     version = data_version({e.email_id: f"{e.origin}:{e.label}" for e in train + val})
     return DatasetSplits(train, val, val_source, version)
