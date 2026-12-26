@@ -10,6 +10,8 @@ private mail:
 
 Gmail sign-in happens in the browser: ``/api/auth/login`` redirects to Google and Google
 redirects back to ``/api/auth/callback`` (a loopback URI, allowed for the OAuth Desktop client).
+Each Google account gets its own profile (database + token, see ``profiles``); the app shows one
+account at a time and can switch between accounts that have signed in.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from inbox_triage import db, gmail_client
+from inbox_triage import db, gmail_client, profiles
 from inbox_triage.api import queries
 from inbox_triage.config import PROJECT_ROOT, Config, load_config
 from inbox_triage.email_html import (
@@ -51,7 +53,7 @@ log = logging.getLogger(__name__)
 
 WEB_DIST = PROJECT_ROOT / "web" / "dist"
 CSRF_HEADER = "x-inbox-triage"
-OWNER_KEY = "account_email"
+OWNER_KEY = profiles.OWNER_KEY
 SIGN_IN_TTL_S = 600
 
 
@@ -86,24 +88,30 @@ class DoneBody(BaseModel):
     done: bool
 
 
+class SwitchBody(BaseModel):
+    email: str
+
+
 def _now() -> str:
     return datetime.now(tz=UTC).isoformat(timespec="seconds")
 
 
 def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = None) -> FastAPI:
     cfg = cfg or load_config()
+    # Paths come from the active account's profile; everything else is shared config.
+    active = {"cfg": profiles.active_config(cfg)}
     app = FastAPI(title="Inbox Triage", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(
         TrustedHostMiddleware, allowed_hosts=allowed_hosts or ["localhost", "127.0.0.1"]
     )
-    db_path = cfg.resolve(cfg.paths.db_path)
     pending_sign_ins: dict[str, tuple[Any, float]] = {}
     sync_state = SyncState()
     cid_cache: dict[tuple[str, str], tuple[bytes, str]] = {}
 
     @contextmanager
     def open_db():
-        conn = db.connect(db_path)
+        current = active["cfg"]
+        conn = db.connect(current.resolve(current.paths.db_path))
         try:
             yield conn
         finally:
@@ -124,7 +132,7 @@ def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = N
     def signed_in_email(conn) -> str | None:
         """The account email if a usable token exists (refreshing it if needed), else None."""
         try:
-            creds = gmail_client.load_credentials(cfg, interactive=False)
+            creds = gmail_client.load_credentials(active["cfg"], interactive=False)
         except gmail_client.NotSignedIn:
             return None
         except Exception as exc:  # network down etc.: the token may still be fine
@@ -177,20 +185,51 @@ def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = N
         except Exception as exc:
             log.warning("Sign-in failed: %s", exc)
             return RedirectResponse("/login?error=exchange_failed", status_code=303)
-        with open_db() as conn:
+        # Each account has its own database and token, so two people's mail never mixes.
+        account_cfg = profiles.config_for(cfg, email)
+        conn = db.connect(account_cfg.resolve(account_cfg.paths.db_path))
+        try:
             owner = db.get_meta(conn, OWNER_KEY)
-            if owner and owner.lower() != email.lower():
-                # Never mix two people's mail in one database; the token is discarded.
+            if owner and owner.lower() != email.lower():  # defensive: profiles are per email
                 return RedirectResponse("/login?error=other_account", status_code=303)
-            gmail_client.save_token(cfg, creds)
+            gmail_client.save_token(account_cfg, creds)
             db.set_meta(conn, OWNER_KEY, email)
+        finally:
+            conn.close()
+        profiles.set_active_account(cfg, email)
+        active["cfg"] = account_cfg
         return RedirectResponse("/", status_code=303)
 
     @app.post("/api/auth/logout", dependencies=[Depends(require_app_header)])
     def auth_logout() -> dict[str, bool]:
-        token = cfg.resolve(cfg.paths.gmail_token)
-        token.unlink(missing_ok=True)
+        current = active["cfg"]
+        current.resolve(current.paths.gmail_token).unlink(missing_ok=True)
         return {"signed_in": False}
+
+    @app.get("/api/auth/accounts")
+    def auth_accounts() -> dict[str, Any]:
+        """Accounts with a profile on this Mac; signed_in means no Google sign-in is needed."""
+        current = profiles.active_account(cfg)
+        accounts = []
+        for email in profiles.known_accounts(cfg):
+            account_cfg = profiles.config_for(cfg, email)
+            accounts.append({
+                "email": email,
+                "active": bool(current) and email.lower() == current.lower(),
+                "signed_in": account_cfg.resolve(account_cfg.paths.gmail_token).exists(),
+            })  # fmt: skip
+        return {"accounts": accounts}
+
+    @app.post("/api/auth/switch", dependencies=[Depends(require_app_header)])
+    def auth_switch(body: SwitchBody) -> dict[str, Any]:
+        if sync_state.running:
+            raise HTTPException(409, "Wait for the sync to finish before switching accounts")
+        match = [e for e in profiles.known_accounts(cfg) if e.lower() == body.email.lower()]
+        if not match:
+            raise HTTPException(404, "No profile for that account on this Mac")
+        profiles.set_active_account(cfg, match[0])
+        active["cfg"] = profiles.config_for(cfg, match[0])
+        return {"email": match[0]}
 
     # ------------------------------------------------------------------------------ data
 
@@ -300,7 +339,7 @@ def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = N
                 data = base64.urlsafe_b64decode(body["data"] + "=" * (-len(body["data"]) % 4))
             elif body.get("attachmentId"):
                 try:
-                    service = gmail_client.build_service(cfg, interactive=False)
+                    service = gmail_client.build_service(active["cfg"], interactive=False)
                 except gmail_client.NotSignedIn as exc:
                     raise HTTPException(401, "Sign in to load inline images") from exc
                 data = gmail_client.get_attachment(service, email_id, body["attachmentId"])
@@ -374,15 +413,18 @@ def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = N
 
     # ------------------------------------------------------------------------------ sync
 
-    def _run_sync() -> None:
+    def _run_sync(sync_cfg: Config) -> None:
         from inbox_triage.sync import run_sync
 
         def progress(msg: str) -> None:
             sync_state.message = msg
 
         try:
-            with open_db() as conn:
-                result = run_sync(conn, cfg, interactive=False, progress=progress)
+            conn = db.connect(sync_cfg.resolve(sync_cfg.paths.db_path))
+            try:
+                result = run_sync(conn, sync_cfg, interactive=False, progress=progress)
+            finally:
+                conn.close()
             sync_state.triaged = result.triaged
             sync_state.new = result.fetch.new if result.fetch else 0
             done = result.triaged or sync_state.new
@@ -405,7 +447,9 @@ def create_app(cfg: Config | None = None, *, allowed_hosts: list[str] | None = N
                 sync_state.running, sync_state.error = True, None
                 sync_state.message, sync_state.started_at = "Starting…", _now()
                 sync_state.triaged = sync_state.new = None
-                threading.Thread(target=_run_sync, daemon=True, name="sync").start()
+                threading.Thread(
+                    target=_run_sync, args=(active["cfg"],), daemon=True, name="sync"
+                ).start()
         return sync_state.public()
 
     @app.get("/api/sync")

@@ -20,6 +20,7 @@ HEADER = {"X-Inbox-Triage": "1"}
 def cfg(tmp_path: Path):
     base = load_config()
     paths = base.paths.model_copy(update={
+        "data_dir": tmp_path,
         "db_path": tmp_path / "inbox.db",
         "gmail_token": tmp_path / "token.json",
         "gmail_credentials": tmp_path / "client_secret.json",
@@ -122,8 +123,16 @@ class _FakeFlow:
     pass
 
 
-def _fake_sign_in(monkeypatch: pytest.MonkeyPatch, email: str) -> list:
-    saved: list = []
+def _fake_sign_in(monkeypatch: pytest.MonkeyPatch, email: str) -> list[Path]:
+    """Stub Google: sign-in succeeds as ``email``; returns where tokens were saved."""
+    saved: list[Path] = []
+
+    def save_token(cfg, creds) -> None:
+        path = cfg.resolve(cfg.paths.gmail_token)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}")
+        saved.append(path)
+
     monkeypatch.setattr(
         gmail_client,
         "start_web_sign_in",
@@ -132,33 +141,92 @@ def _fake_sign_in(monkeypatch: pytest.MonkeyPatch, email: str) -> list:
     monkeypatch.setattr(gmail_client, "finish_web_sign_in", lambda flow, code: "CREDS")
     monkeypatch.setattr(gmail_client, "service_for", lambda creds: "SERVICE")
     monkeypatch.setattr(gmail_client, "account_email", lambda service: email)
-    monkeypatch.setattr(gmail_client, "save_token", lambda cfg, creds: saved.append(creds))
+    monkeypatch.setattr(gmail_client, "save_token", save_token)
     return saved  # fmt: skip
 
 
-def test_sign_in_sets_owner(client: TestClient, cfg, monkeypatch: pytest.MonkeyPatch) -> None:
-    saved = _fake_sign_in(monkeypatch, "me@example.com")
+def _sign_in(client: TestClient, monkeypatch, email: str) -> list[Path]:
+    saved = _fake_sign_in(monkeypatch, email)
     r = client.get("/api/auth/login", follow_redirects=False)
     assert r.headers["location"] == "https://accounts.example/auth"
     r = client.get("/api/auth/callback", params={"state": "S1", "code": "C"},
                    follow_redirects=False)  # fmt: skip
-    assert r.headers["location"] == "/" and saved == ["CREDS"]
+    assert r.headers["location"] == "/"
+    return saved
+
+
+def _set_owner(cfg, email: str) -> None:
+    conn = db.connect(cfg.paths.db_path)
+    db.set_meta(conn, "account_email", email)
+    conn.commit()
+    conn.close()
+
+
+def _tokens_are_valid(monkeypatch) -> None:
+    """Treat any saved token file as valid (no real Google)."""
+
+    def load_credentials(cfg, interactive=True):
+        if not cfg.resolve(cfg.paths.gmail_token).exists():
+            raise gmail_client.NotSignedIn
+        return "CREDS"
+
+    monkeypatch.setattr(gmail_client, "load_credentials", load_credentials)
+
+
+def test_first_sign_in_sets_owner(client: TestClient, cfg, monkeypatch) -> None:
+    saved = _sign_in(client, monkeypatch, "me@example.com")
+    assert saved == [cfg.paths.gmail_token]  # the configured paths: scripts keep working
     conn = db.connect(cfg.paths.db_path)
     assert db.get_meta(conn, "account_email") == "me@example.com"
     conn.close()
 
 
-def test_other_account_is_rejected(client: TestClient, cfg, monkeypatch) -> None:
-    conn = db.connect(cfg.paths.db_path)
-    db.set_meta(conn, "account_email", "me@example.com")
-    conn.commit()
-    conn.close()
-    saved = _fake_sign_in(monkeypatch, "someone.else@example.com")
-    client.get("/api/auth/login", follow_redirects=False)
-    r = client.get("/api/auth/callback", params={"state": "S1", "code": "C"},
-                   follow_redirects=False)  # fmt: skip
-    assert r.headers["location"] == "/login?error=other_account"
-    assert saved == []  # the other account's token is never stored
+def test_second_account_gets_its_own_profile(client: TestClient, cfg, monkeypatch) -> None:
+    _set_owner(cfg, "me@example.com")
+    saved = _sign_in(client, monkeypatch, "Dad@Example.com")
+    folder = cfg.paths.data_dir / "profiles" / "dad@example.com"
+    assert saved == [folder / "token.json"]
+    assert not cfg.paths.gmail_token.exists()  # the owner's token is untouched
+    _tokens_are_valid(monkeypatch)
+
+    # The app now shows the new, empty profile: none of the owner's mail.
+    assert client.get("/api/auth/status").json()["email"] == "Dad@Example.com"
+    meta = client.get("/api/meta").json()
+    assert meta["emails"] == 0 and meta["default_predictor"] is None
+    assert client.get("/api/emails/e1").status_code == 404
+
+    accounts = client.get("/api/auth/accounts").json()["accounts"]
+    assert [(a["email"], a["active"], a["signed_in"]) for a in accounts] == [
+        ("me@example.com", False, False),
+        ("Dad@Example.com", True, True),
+    ]
+
+
+def test_switch_between_accounts(client: TestClient, cfg, monkeypatch) -> None:
+    _sign_in(client, monkeypatch, "me@example.com")
+    _sign_in(client, monkeypatch, "dad@example.com")
+    _tokens_are_valid(monkeypatch)
+    assert client.get("/api/meta").json()["emails"] == 0
+
+    r = client.post("/api/auth/switch", json={"email": "ME@example.com"}, headers=HEADER)
+    assert r.status_code == 200 and r.json()["email"] == "me@example.com"
+    assert client.get("/api/meta").json()["emails"] == 3
+    assert (cfg.paths.data_dir / "active_account").read_text().strip() == "me@example.com"
+
+    # A restarted server opens the last active account.
+    fresh = TestClient(create_app(cfg), base_url="http://localhost")
+    assert fresh.get("/api/meta").json()["emails"] == 3
+
+    unknown = client.post("/api/auth/switch", json={"email": "x@example.com"}, headers=HEADER)
+    assert unknown.status_code == 404
+    assert client.post("/api/auth/switch", json={"email": "me@example.com"}).status_code == 403
+
+
+def test_sign_out_only_removes_the_active_token(client: TestClient, cfg, monkeypatch) -> None:
+    _sign_in(client, monkeypatch, "me@example.com")
+    dad = _sign_in(client, monkeypatch, "dad@example.com")[0]
+    assert client.post("/api/auth/logout", headers=HEADER).status_code == 200
+    assert not dad.exists() and cfg.paths.gmail_token.exists()
 
 
 def test_callback_needs_known_state(client: TestClient, monkeypatch) -> None:

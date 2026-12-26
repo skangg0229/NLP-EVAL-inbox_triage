@@ -8,12 +8,14 @@ import {
   RefreshCw,
   Settings,
   Tag,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router";
 import { api } from "../lib/api";
 import { categoryLabel, categoryStyle } from "../lib/categories";
-import { useAuth, useMeta, useOverview, useSync } from "../lib/hooks";
+import { switchAccount, useAccounts, useAuth, useMeta, useOverview, useSync } from "../lib/hooks";
 import { DAY_OPTIONS, useSettings } from "../lib/settings";
 import { Avatar, Spinner } from "./ui";
 
@@ -42,6 +44,15 @@ function SettingsMenu() {
   const meta = useMeta();
   const { predictor, setPredictor } = useSettings();
   const qc = useQueryClient();
+  const accounts = useAccounts();
+  const others = accounts.data?.accounts.filter((a) => !a.active) ?? [];
+  const onSwitch = async (email: string) => {
+    try {
+      await switchAccount(email);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : String(e));
+    }
+  };
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
@@ -52,6 +63,7 @@ function SettingsMenu() {
     if (!confirm("Sign out of Gmail? Your emails and labels stay on this Mac; you can sign in again any time.")) return;
     await api.logout();
     qc.invalidateQueries({ queryKey: ["auth"] });
+    qc.invalidateQueries({ queryKey: ["accounts"] });
   };
   return (
     <div className="relative" ref={ref}>
@@ -85,6 +97,42 @@ function SettingsMenu() {
                 {meta.data.emails} emails stored · {Object.values(meta.data.labels).reduce((a, b) => a + b, 0)} labeled by you
               </p>
             )}
+          </div>
+          <div className="mt-3 border-t border-zinc-100 pt-3">
+            <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <Users className="h-3.5 w-3.5" /> Accounts on this Mac
+            </p>
+            {others.map((a) =>
+              a.signed_in ? (
+                <button
+                  key={a.email}
+                  type="button"
+                  onClick={() => onSwitch(a.email)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-zinc-700 hover:bg-zinc-100"
+                  title={`Switch to ${a.email}`}
+                >
+                  <Avatar name={a.email} email={a.email} size="sm" />
+                  <span className="truncate">{a.email}</span>
+                </button>
+              ) : (
+                <a
+                  key={a.email}
+                  href="/api/auth/login"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-500 hover:bg-zinc-100"
+                  title="Signed out: sign in with Google to open this account"
+                >
+                  <Avatar name={a.email} email={a.email} size="sm" />
+                  <span className="truncate">{a.email}</span>
+                  <span className="ml-auto text-[11px] text-zinc-400">sign in</span>
+                </a>
+              ),
+            )}
+            <a
+              href="/api/auth/login"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-zinc-600 hover:bg-zinc-100"
+            >
+              <UserPlus className="h-4 w-4" /> Add another Gmail account
+            </a>
           </div>
           <button
             type="button"

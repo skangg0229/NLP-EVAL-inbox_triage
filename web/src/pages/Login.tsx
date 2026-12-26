@@ -1,6 +1,8 @@
-import { Lock, Mail, ShieldCheck, Sparkles } from "lucide-react";
+import { ChevronRight, Lock, Mail, ShieldCheck, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router";
+import { Avatar } from "../components/ui";
 import type { AuthStatus } from "../lib/api";
+import { switchAccount, useAccounts } from "../lib/hooks";
 
 const ERRORS: Record<string, string> = {
   access_denied: "Sign-in was cancelled. You can try again whenever you're ready.",
@@ -8,8 +10,7 @@ const ERRORS: Record<string, string> = {
   expired: "That sign-in link expired. Please try again.",
   exchange_failed: "Google didn't accept the sign-in. Please try again.",
   no_credentials: "credentials.json is missing: create an OAuth Desktop client first (README, step 3).",
-  other_account:
-    "That Google account isn't the one this inbox belongs to. Each person needs their own profile, so their mail never mixes.",
+  other_account: "That Google account couldn't be matched to its profile. Please try again.",
 };
 
 function GoogleLogo() {
@@ -26,6 +27,8 @@ function GoogleLogo() {
 export function Login({ status }: { status?: AuthStatus }) {
   const [params] = useSearchParams();
   const error = params.get("error");
+  const accounts = useAccounts();
+  const ready = accounts.data?.accounts.filter((a) => a.signed_in) ?? [];
   return (
     <div className="flex min-h-full items-center justify-center bg-gradient-to-b from-zinc-50 to-indigo-50/40 px-4">
       <div className="w-full max-w-md">
@@ -57,9 +60,28 @@ export function Login({ status }: { status?: AuthStatus }) {
               <GoogleLogo /> Sign in with Google
             </a>
           )}
-          {status?.owner && (
-            <p className="mt-3 text-center text-xs text-zinc-500">This inbox belongs to {status.owner}.</p>
+          {ready.length > 0 && (
+            <div className="mt-5">
+              <p className="mb-1.5 text-xs font-medium text-zinc-500">Or open an account already on this Mac</p>
+              <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+                {ready.map((a) => (
+                  <button
+                    key={a.email}
+                    type="button"
+                    onClick={() => switchAccount(a.email).catch((e) => alert(String(e)))}
+                    className="flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-zinc-700 hover:bg-zinc-50"
+                  >
+                    <Avatar name={a.email} email={a.email} size="sm" />
+                    <span className="flex-1 truncate">{a.email}</span>
+                    <ChevronRight className="h-4 w-4 text-zinc-400" />
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
+          <p className="mt-3 text-center text-xs text-zinc-500">
+            Each Google account gets its own private inbox, so mail from different people never mixes.
+          </p>
           <ul className="mt-7 space-y-3 border-t border-zinc-100 pt-6 text-sm text-zinc-600">
             <li className="flex gap-3">
               <Lock className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />

@@ -15,7 +15,7 @@ import logging
 import re
 import sys
 
-from inbox_triage import db
+from inbox_triage import db, gmail_client, profiles
 from inbox_triage.config import load_config
 from inbox_triage.sync import run_sync
 
@@ -27,7 +27,17 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=cfg.gmail.fetch_limit)
     parser.add_argument("--llm-only", action="store_true", help="don't use the classifier")
     parser.add_argument("--no-fetch", action="store_true", help="skip fetching from Gmail")
+    parser.add_argument(
+        "--account",
+        metavar="EMAIL",
+        help="sync another account's profile (sign it in once in the web app)",
+    )
     args = parser.parse_args()
+    if args.account:
+        known = {a.lower(): a for a in profiles.known_accounts(cfg)}
+        if args.account.lower() not in known:
+            parser.error(f"no profile for {args.account}; known: {', '.join(known.values())}")
+        cfg = profiles.config_for(cfg, known[args.account.lower()])
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("googleapiclient.http").setLevel(logging.ERROR)
 
@@ -40,9 +50,13 @@ def main() -> int:
     with db.connect(cfg.resolve(cfg.paths.db_path)) as conn:
         try:
             result = run_sync(conn, cfg, limit=args.limit, fetch=not args.no_fetch,
-                              llm_only=args.llm_only, progress=progress)  # fmt: skip
+                              llm_only=args.llm_only, progress=progress,
+                              interactive=not args.account)  # fmt: skip
         except FileNotFoundError as exc:
             print(exc, file=sys.stderr)
+            return 1
+        except gmail_client.NotSignedIn:
+            print(f"{args.account} is signed out: sign in again in the web app.", file=sys.stderr)
             return 1
     print(f"Triaged {result.triaged} emails with {result.predictor} in {result.seconds:.0f}s."
           if result.triaged else "Nothing new to triage.")  # fmt: skip

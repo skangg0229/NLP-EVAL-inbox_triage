@@ -1,7 +1,8 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Sidebar } from "./components/Sidebar";
 import { Loading } from "./components/ui";
-import { useAuth } from "./lib/hooks";
+import { useAuth, useMeta } from "./lib/hooks";
+import { FirstSync } from "./pages/FirstSync";
 import { Labeling } from "./pages/Labeling";
 import { Login } from "./pages/Login";
 import { Mailbox } from "./pages/Mailbox";
@@ -11,6 +12,7 @@ import { Todos } from "./pages/Todos";
 
 export default function App() {
   const auth = useAuth();
+  const meta = useMeta();
   if (auth.isLoading) return <Loading label="Starting…" />;
   if (auth.isError) {
     return (
@@ -30,6 +32,9 @@ export default function App() {
     <div className="flex h-full overflow-hidden">
       <Sidebar />
       <main className="flex min-w-0 flex-1">
+        {meta.data && !meta.data.default_predictor ? (
+          <FirstSync />
+        ) : (
         <Routes>
           <Route path="/" element={<Overview />} />
           <Route path="/inbox/:category" element={<Mailbox />} />
@@ -40,6 +45,7 @@ export default function App() {
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        )}
       </main>
     </div>
   );

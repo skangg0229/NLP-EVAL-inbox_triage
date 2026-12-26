@@ -236,10 +236,14 @@ of most real (HTML) email. It is replaced by a React app served by a small FastA
 - **Sign in from the browser.** The login page uses the same Desktop OAuth client with a
   loopback redirect (`http://localhost:8000/api/auth/callback`) and PKCE, so no new Google Cloud
   setup was needed. The scope stays read-only.
-- **One owner per database.** The first account to sign in is stored in a `meta` table. Signing
-  in with a different Google account is refused and its token discarded, so two people's mail
-  is never mixed. A second person (e.g. a family member) gets their own config, database and
-  token via `INBOX_TRIAGE_CONFIG`, and must be added as a test user in Google Cloud.
+- **One profile per Google account.** Each database records its account in a `meta` table.
+  The first account keeps the configured paths (so the scripts and evals still use it); any
+  other account that signs in gets `data/profiles/<email>/` with its own database and token.
+  The app shows one account at a time and switches between accounts that have signed in. A
+  first version refused other accounts outright, which made adding a family member's inbox
+  fail; separate profiles keep the "mail never mixes" guarantee without that. Trained models
+  are shared (they contain no email); predictions and labels stay in each profile's database.
+  Evaluation still reads only the first account's labels.
 - **SQLite in WAL mode** with a 15 s busy timeout, because a background sync now writes while
   the app reads.
 

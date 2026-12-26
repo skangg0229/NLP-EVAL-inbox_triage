@@ -27,6 +27,8 @@ export type AuthStatus = {
   credentials_file: boolean;
 };
 
+export type Account = { email: string; active: boolean; signed_in: boolean };
+
 export type EmailRow = {
   id: string;
   thread_id: string;
@@ -169,6 +171,8 @@ const get = <T>(path: string) => request<T>("GET", path);
 export const api = {
   authStatus: () => get<AuthStatus>("/api/auth/status"),
   logout: () => request<{ signed_in: boolean }>("POST", "/api/auth/logout"),
+  accounts: () => get<{ accounts: Account[] }>("/api/auth/accounts"),
+  switchAccount: (email: string) => request<{ email: string }>("POST", "/api/auth/switch", { email }),
   meta: () => get<Meta>("/api/meta"),
   overview: (predictor: string | null, days: number) =>
     get<Overview>(`/api/overview${query({ predictor, days })}`),

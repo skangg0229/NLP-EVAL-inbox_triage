@@ -33,6 +33,7 @@ _sleep = time.sleep  # replaced in tests
 
 def _save_token(creds: Credentials, token_path: Path) -> None:
     """Write the OAuth token readable only by the current user."""
+    token_path.parent.mkdir(parents=True, exist_ok=True)
     token_path.write_text(creds.to_json(), encoding="utf-8")
     os.chmod(token_path, 0o600)
 

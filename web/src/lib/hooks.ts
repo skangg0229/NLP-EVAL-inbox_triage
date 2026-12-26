@@ -7,6 +7,16 @@ const PAGE = 40;
 
 export const useAuth = () => useQuery({ queryKey: ["auth"], queryFn: api.authStatus, staleTime: 60_000 });
 
+export const useAccounts = () =>
+  useQuery({ queryKey: ["accounts"], queryFn: api.accounts, staleTime: 30_000 });
+
+/** Open another account's profile: a fresh page, so no data from the last account lingers. */
+export async function switchAccount(email: string) {
+  await api.switchAccount(email);
+  localStorage.removeItem("triage.predictor"); // model choices belong to one profile
+  window.location.assign("/");
+}
+
 export const useMeta = () => useQuery({ queryKey: ["meta"], queryFn: api.meta, staleTime: 30_000 });
 
 /** The predictor spec to request: the user's choice, else the server's default. */

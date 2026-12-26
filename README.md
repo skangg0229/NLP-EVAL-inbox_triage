@@ -166,9 +166,11 @@ uv run scripts/serve.py              # http://localhost:8000 (only reachable fro
 ```
 
 - **Sign in:** the first page links your Gmail with Google's own sign-in page (read-only
-  access). The token stays in `token.json`. The first account to sign in owns the database: a
-  different Google account is refused, so two people's mail is never mixed (use a separate
-  config for a second person, see below).
+  access). **Each Google account gets its own private inbox**, so two people's mail never
+  mixes: the first account uses `data/inbox.db` and `token.json`; any other account gets
+  `data/profiles/<email>/`. Switch accounts, or add one, from the gear menu next to your
+  address. Anyone else who signs in must first be added as a test user in Google Cloud (OAuth
+  consent screen → Test users), with their consent.
 - **Overview:** what needs your attention, upcoming events and current to-dos, plus a count and
   the top senders for every other category.
 - **Category inboxes:** one row per thread from the last 14 days by default (7, 30, 90 days or
@@ -186,8 +188,9 @@ Each labeled email is assigned to train/val/test by a seeded hash of its thread 
 To work on the web app with live reload, run the API (`uv run scripts/serve.py`) and, in a
 second terminal, `npm --prefix web run dev`, then open http://localhost:5173.
 
-To run the app against another database (a copy, or a second person's mail), point it at
-another config: `INBOX_TRIAGE_CONFIG=/path/to/config.yaml uv run scripts/serve.py --port 8001`.
+`uv run scripts/sync.py` syncs the first account; `--account EMAIL` syncs another account
+that has signed in once in the web app. To run the app against a copy of the database, point it
+at another config: `INBOX_TRIAGE_CONFIG=/path/to/config.yaml uv run scripts/serve.py --port 8001`.
 
 ### Evaluate (Phase 4)
 
@@ -267,6 +270,7 @@ src/inbox_triage/
   hybrid.py              # Phase 6: classifier category + LLM where needed
   retrain.py             # Phase 7: retrain on corrections, promote if not worse
   sync.py                # fetch + triage, shared by the script and the web app
+  profiles.py            # one database + token per Google account
   email_html.py          # original email HTML, sanitized, with remote images blocked
   api/                   # FastAPI JSON API and sign-in for the web app
 web/                     # React + TypeScript web app (Vite, Tailwind)
