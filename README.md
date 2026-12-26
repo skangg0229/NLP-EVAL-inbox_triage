@@ -216,11 +216,13 @@ below 0.6 (then the LLM decides the category). Settings are under `hybrid:` in `
 ```bash
 uv run scripts/retrain.py           # train on all labels, promote only if not worse on test
 uv run scripts/retrain.py --status  # trained models; * marks the current one
+uv run scripts/retrain.py --promote NAME   # re-check a trained model, e.g. after labeling
 ```
 
 Corrections made on the dashboard are saved as labels, so they are part of the next retrain.
-A new model replaces the current one only if its test macro-F1 is at least as good, and only
-when there are enough test labels to tell. Each run writes `models/<name>/retrain.md`.
+A new model replaces the current one only if its test macro-F1 is at least as good. Until there
+are enough test labels, the validation emails decide instead and the promotion is marked
+provisional. Each run writes `models/<name>/retrain.md`.
 
 ### Run the tests
 

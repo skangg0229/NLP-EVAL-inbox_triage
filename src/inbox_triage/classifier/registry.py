@@ -47,3 +47,8 @@ def set_current(cfg: Config, name: str, reason: str) -> None:
         "reason": reason,
     }
     (root / POINTER).write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
+def model_metadata(cfg: Config, name: str) -> dict:
+    """The ``metadata.json`` written when model ``name`` was trained."""
+    return json.loads((models_dir(cfg) / name / "metadata.json").read_text(encoding="utf-8"))

@@ -114,9 +114,14 @@ Newest phase last.
 - **Dashboard corrections are already labels**, so they join the training pool with no extra
   step. `scripts/retrain.py` trains a new model on the current pool.
 - **Promotion is gated on the test set:** the new model replaces the current one only if its
-  test macro-F1 is not lower (configurable `tolerance`). With fewer than `min_test_labels` test
-  labels nothing is replaced, because the comparison would be noise. The first model ever
-  trained becomes current automatically.
+  test macro-F1 is not lower (configurable `tolerance`). The first model ever trained becomes
+  current automatically.
+- **Before there are enough test labels** (`min_test_labels`), both models are compared on the
+  validation emails instead, and the promotion is marked *provisional*. Neither model trained on
+  val threads (splits come from thread hashes), so this is fair, but with teacher-only val labels
+  it measures agreement with the LLM, not correctness. Without this fallback, the first weak
+  model (114 training emails) would have stayed current until the owner labeled ~100 test
+  emails. `scripts/retrain.py --promote NAME` re-checks an already trained model.
 - **The current model is a pointer file** (`models/current.json`, with the reason it was
   promoted). Old models are kept, so a bad promotion is reverted by editing one line.
 - Caveat: gating every retrain on the same test set slowly overfits model *selection* to it.

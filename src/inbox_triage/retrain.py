@@ -24,6 +24,7 @@ from inbox_triage.evaluation.harness import (
     resolve_predictor,
     stored_predictor,
 )
+from inbox_triage.evaluation.metrics import macro_f1
 from inbox_triage.evaluation.report import render_comparison
 
 MIN_TRAIN = 20
@@ -37,6 +38,7 @@ class GateDecision:
     reason: str
     n_test: int
     comparison: Comparison | None = None
+    provisional: bool = False  # decided on validation emails, not the test set
 
 
 def label_pool(conn: sqlite3.Connection) -> dict[str, int]:
@@ -84,15 +86,58 @@ def train_and_store(
     return result, out_dir
 
 
-def gate(
-    conn: sqlite3.Connection, cfg: Config, new_name: str, current_name: str | None
+def _val_gate(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    new_name: str,
+    current_name: str,
+    val: DatasetSplits,
+    n_test: int,
 ) -> GateDecision:
-    """Decide whether ``new_name`` replaces ``current_name`` (both stored as classifier runs)."""
+    """Provisional decision on the validation emails, used until there are enough test labels.
+
+    Fair to both models: splits come from thread hashes, so neither trained on val threads.
+    """
+    old_pred = stored_predictor(conn, "classifier", current_name).predictions
+    new_pred = stored_predictor(conn, "classifier", new_name).predictions
+    examples = [e for e in val.val if e.email_id in old_pred and e.email_id in new_pred]
+    prefix = (
+        f"Only {n_test} test labels (need ≥ {cfg.retrain.min_test_labels}), so compared "
+        f"provisionally on {len(examples)} validation emails ({val.val_source} labels): "
+    )
+    if not examples:
+        return GateDecision(False, prefix + f"none available, so {current_name} stays current.",
+                            n_test)  # fmt: skip
+    labels = list(cfg.categories)
+    truth = [e.label for e in examples]
+    old = macro_f1(truth, [old_pred[e.email_id] for e in examples], labels)
+    new = macro_f1(truth, [new_pred[e.email_id] for e in examples], labels)
+    tol = cfg.retrain.tolerance
+    verdict = ("not worse, so promoted." if new >= old - tol
+               else f"worse, so {current_name} stays current.")  # fmt: skip
+    reason = prefix + f"macro-F1 {new:.3f} vs {old:.3f} (Δ {new - old:+.3f}); {verdict}"
+    return GateDecision(new >= old - tol, reason, n_test, provisional=True)
+
+
+def gate(
+    conn: sqlite3.Connection,
+    cfg: Config,
+    new_name: str,
+    current_name: str | None,
+    val: DatasetSplits | None = None,
+) -> GateDecision:
+    """Decide whether ``new_name`` replaces ``current_name`` (both stored as classifier runs).
+
+    The test split decides once it has ``retrain.min_test_labels`` labels. Before that, if
+    ``val`` is given, the validation emails decide provisionally; otherwise nothing changes.
+    """
     n_test = len(labeled_split(conn, "test"))
     if current_name is None:
         return GateDecision(True, "No current model: the first trained model becomes current.",
                             n_test)  # fmt: skip
     if n_test < cfg.retrain.min_test_labels:
+        if val is not None:
+            return _val_gate(conn, cfg, new_name, current_name, val, n_test)
         return GateDecision(
             False,
             f"Only {n_test} test labels (need ≥ {cfg.retrain.min_test_labels}) to compare "
@@ -136,7 +181,8 @@ def render_retrain(
         f"({result.seconds:.0f}s on {result.device})",
         f"- Previous current model: {current or 'none'}",
         f"- Test labels: {decision.n_test}",
-        f"- **Decision: {'PROMOTED' if decision.promote else 'NOT promoted'}.** {decision.reason}",
+        f"- **Decision: {'PROMOTED' if decision.promote else 'NOT promoted'}"
+        f"{' (provisional, validation set)' if decision.provisional else ''}.** {decision.reason}",
         "",
         "## Training data",
         "",
@@ -170,10 +216,26 @@ def retrain(
     if current is not None and not stored_predictor(conn, "classifier", current).predictions:
         # The current model hasn't predicted on this database (e.g. it was copied in): do it now.
         classify_all(conn, cfg, TrainedClassifier(current_dir, cfg.classifier.device))
-    decision = gate(conn, cfg, name, current)
+    decision = gate(conn, cfg, name, current, splits)
     if decision.promote:
         registry.set_current(cfg, name, decision.reason)
     report = render_retrain(cfg, name, current, pool, splits, result, decision)
     (out_dir / "retrain.md").write_text(report, encoding="utf-8")
     log(decision.reason)
     return name, decision
+
+
+def regate(
+    conn: sqlite3.Connection, cfg: Config, name: str, teacher_spec: str = "llm"
+) -> GateDecision:
+    """Re-run the promotion decision for an already trained model (e.g. after labeling)."""
+    current_dir = registry.current_model(cfg)
+    current = current_dir.name if current_dir else None
+    if current == name:
+        return GateDecision(False, f"{name} is already current.", len(labeled_split(conn, "test")))
+    mode = registry.model_metadata(cfg, name).get("mode", cfg.retrain.mode)
+    splits = build_training_data(conn, cfg, mode, teacher_spec)
+    decision = gate(conn, cfg, name, current, splits)
+    if decision.promote:
+        registry.set_current(cfg, name, decision.reason)
+    return decision

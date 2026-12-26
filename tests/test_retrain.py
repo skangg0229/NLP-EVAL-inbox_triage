@@ -79,3 +79,25 @@ def test_gate_compares_on_test_split(cfg) -> None:
     worse = gate(conn, cfg, "bad", "good")
     assert not worse.promote and "stays current" in worse.reason
     assert label_pool(conn) == {"labeling": 6}
+
+
+def test_gate_falls_back_to_validation_without_test_labels(cfg) -> None:
+    from inbox_triage.classifier.dataset import DatasetSplits, Example
+
+    conn = db.connect(":memory:")
+    start, ids = 0, []
+    for i in range(4):
+        tid = _thread_in("val", cfg, start)
+        start = int(tid.removeprefix("thread")) + 1
+        _add(conn, f"v{i}", tid, cfg=cfg)
+        ids.append(f"v{i}")
+    truth = {e: ["fyi", "low_priority"][i % 2] for i, e in enumerate(ids)}
+    val = DatasetSplits(
+        train=[], val=[Example(e, "", lbl, "val", "teacher") for e, lbl in truth.items()],
+        val_source="teacher", data_version="x")  # fmt: skip
+    _store(conn, "good", truth)
+    _store(conn, "bad", dict.fromkeys(ids, "fyi"))
+    better = gate(conn, cfg, "good", "bad", val)
+    assert better.promote and better.provisional and "validation" in better.reason
+    assert not gate(conn, cfg, "bad", "good", val).promote
+    assert not gate(conn, cfg, "good", "bad").promote  # no val given → keep current

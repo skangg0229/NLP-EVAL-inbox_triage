@@ -5,6 +5,7 @@ Usage:
     uv run scripts/retrain.py                    # mode from config (retrain.mode)
     uv run scripts/retrain.py --mode supervised
     uv run scripts/retrain.py --status           # show models and which one is current
+    uv run scripts/retrain.py --promote NAME     # re-check an already trained model, promote if ok
 
 Each run writes models/<name>/retrain.md with the data, scores and the decision.
 """
@@ -18,7 +19,7 @@ import sys
 from inbox_triage import db
 from inbox_triage.classifier import registry
 from inbox_triage.config import load_config
-from inbox_triage.retrain import label_pool, retrain
+from inbox_triage.retrain import label_pool, regate, retrain
 
 
 def status(cfg) -> None:
@@ -46,12 +47,17 @@ def main() -> int:
     parser.add_argument("--mode", choices=["supervised", "distilled"])
     parser.add_argument("--teacher", default="llm", help="predictor spec for teacher labels")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--promote", metavar="NAME", help="re-check a trained model (no training)")
     args = parser.parse_args()
     cfg = load_config()
     if args.status:
         status(cfg)
         return 0
     with db.connect(cfg.resolve(cfg.paths.db_path)) as conn:
+        if args.promote:
+            decision = regate(conn, cfg, args.promote, args.teacher)
+            print(decision.reason)
+            return 0
         print("Hand labels in pool:", label_pool(conn) or "none")
         try:
             name, decision = retrain(conn, cfg, mode=args.mode, teacher_spec=args.teacher)
