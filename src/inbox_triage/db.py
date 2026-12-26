@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS labels (
     source         TEXT NOT NULL            -- labeling | dashboard
 );
 
+-- Small key/value store, e.g. which Gmail account this database belongs to.
+CREATE TABLE IF NOT EXISTS meta (
+    key            TEXT PRIMARY KEY,
+    value          TEXT NOT NULL
+);
+
 -- Every label ever saved, including later re-labels (for self-agreement and auditing).
 CREATE TABLE IF NOT EXISTS label_history (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,9 +107,12 @@ def connect(db_path: Path | str) -> sqlite3.Connection:
     """Open (and create if needed) the database, with rows accessible by column name."""
     if str(db_path) != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    if str(db_path) != ":memory:":
+        # Lets the web app read while a sync writes. Persistent once set.
+        conn.execute("PRAGMA journal_mode = WAL")
     init_db(conn)
     return conn
 
@@ -326,3 +335,17 @@ def get_action_items(
         """,
         (source, model_name, prompt_version),
     ).fetchall()
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+    conn.commit()

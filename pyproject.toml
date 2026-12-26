@@ -7,19 +7,21 @@ requires-python = ">=3.11"
 # Dependencies are added phase by phase, so each one is justified by code that uses it.
 dependencies = [
     "beautifulsoup4>=4.15.0",            # HTML email bodies to text (Phase 1)
+    "fastapi>=0.115",    # local JSON API for the web app
     "google-api-python-client>=2.204.1", # Gmail API (Phase 1)
     "google-auth-oauthlib>=1.6.0",       # OAuth desktop sign-in (Phase 1)
     "numpy>=2.0",       # arrays for torch now; metrics and bootstrap CIs in Phase 4
     "ollama>=0.5",      # local LLM client (Phase 0+)
     "pydantic>=2.7",    # config + strict LLM output validation
     "pyyaml>=6.0",      # config.yaml
-    "streamlit>=1.40",  # local dashboard and labeling UI (Phase 3)
     "torch>=2.5",       # MPS check now; classifier training in Phase 5
     "transformers>=4.46", # encoder classifier fine-tuning (Phase 5)
+    "uvicorn>=0.30",     # serves the API and the built web app on localhost
 ]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=8.0",
     "ruff>=0.6",
 ]

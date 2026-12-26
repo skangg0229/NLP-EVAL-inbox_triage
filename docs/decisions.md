@@ -213,6 +213,40 @@ for 28% of emails. Against the LLM alone the accuracy difference is +3.1 points
 [−2.3, +8.4], McNemar p = 0.39: as good as the LLM, not demonstrably better, at 2.6× less
 compute per email.
 
+## Web app replaces Streamlit (2026-12-26)
+
+The Streamlit UI was hard to navigate and flattened emails into Markdown, which broke the layout
+of most real (HTML) email. It is replaced by a React app served by a small FastAPI server.
+
+- **Local only.** The server listens on 127.0.0.1 and rejects any other `Host` header (guards
+  against DNS rebinding). Every request that changes data needs an `X-Inbox-Triage: 1` header,
+  which a cross-site form or image can't send, so other websites can't label or sync for you.
+  No email content leaves the machine: the browser talks only to localhost.
+- **Fewer emails on screen.** Lists show one row per thread, from the last 14 days by default
+  (changeable), 40 at a time. Labelling and evaluation still use every stored email.
+- **Original email, rendered safely.** Instead of converting HTML to text, the server cleans the
+  sender's HTML (drops scripts, iframes, forms, event handlers, `javascript:` links; links open
+  in a new tab) and the app shows it in a sandboxed iframe that may not run scripts, under a
+  Content-Security-Policy of `default-src 'none'`. Remote images are blocked until the user
+  clicks "Load images", because many are tracking pixels that tell the sender you opened it.
+  Inline (`cid:`) images are fetched through the Gmail API. Wide newsletters are scaled to fit.
+- **Embedding Gmail itself isn't possible:** Gmail forbids being shown in a frame
+  (`X-Frame-Options`). The closest option is a "Gmail" button that opens the same message in
+  Gmail (`#all/<message id>`, with `authuser` set to the signed-in account).
+- **Sign in from the browser.** The login page uses the same Desktop OAuth client with a
+  loopback redirect (`http://localhost:8000/api/auth/callback`) and PKCE, so no new Google Cloud
+  setup was needed. The scope stays read-only.
+- **One profile per Google account.** Each database records its account in a `meta` table.
+  The first account keeps the configured paths (so the scripts and evals still use it); any
+  other account that signs in gets `data/profiles/<email>/` with its own database and token.
+  The app shows one account at a time and switches between accounts that have signed in. A
+  first version refused other accounts outright, which made adding a family member's inbox
+  fail; separate profiles keep the "mail never mixes" guarantee without that. Trained models
+  are shared (they contain no email); predictions and labels stay in each profile's database.
+  Evaluation still reads only the first account's labels.
+- **SQLite in WAL mode** with a 15 s busy timeout, because a background sync now writes while
+  the app reads.
+
 ## Open questions for the owner
 
 1. **The inbox is ~98% automated mail** (200 most recent: 51% Promotions, 42% Updates, 5.5%
