@@ -5,6 +5,7 @@ The only network calls this project makes go through this module, to Google's Gm
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import time
@@ -14,7 +15,7 @@ from typing import Any
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import Flow, InstalledAppFlow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
@@ -36,11 +37,16 @@ def _save_token(creds: Credentials, token_path: Path) -> None:
     os.chmod(token_path, 0o600)
 
 
-def load_credentials(cfg: Config) -> Credentials:
+class NotSignedIn(Exception):
+    """No usable Gmail token, and an interactive sign-in isn't possible here (web server)."""
+
+
+def load_credentials(cfg: Config, interactive: bool = True) -> Credentials:
     """Return valid credentials, refreshing the saved token or opening a browser sign-in.
 
     Apps in Google's "Testing" mode get tokens that expire after 7 days; when refresh fails we
-    fall back to a fresh sign-in instead of crashing.
+    fall back to a fresh sign-in instead of crashing. With ``interactive=False`` (the web app,
+    which signs in through its own pages) :class:`NotSignedIn` is raised instead.
     """
     token_path = cfg.resolve(cfg.paths.gmail_token)
     credentials_path = cfg.resolve(cfg.paths.gmail_credentials)
@@ -60,6 +66,8 @@ def load_credentials(cfg: Config) -> Credentials:
         except RefreshError:
             log.warning("Saved Gmail token could not be refreshed; signing in again.")
 
+    if not interactive:
+        raise NotSignedIn("Gmail sign-in required")
     if not credentials_path.exists():
         raise FileNotFoundError(
             f"{credentials_path.name} not found. Create an OAuth Desktop client (README, step 3)."
@@ -70,9 +78,64 @@ def load_credentials(cfg: Config) -> Credentials:
     return creds
 
 
-def build_service(cfg: Config) -> Any:
+def build_service(cfg: Config, interactive: bool = True) -> Any:
     """Return an authenticated Gmail API client."""
-    return build("gmail", "v1", credentials=load_credentials(cfg), cache_discovery=False)
+    creds = load_credentials(cfg, interactive=interactive)
+    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+
+# ------------------------------------------------------------------ web sign-in (web app)
+
+
+def start_web_sign_in(cfg: Config, redirect_uri: str) -> tuple[str, str, Flow]:
+    """Google's consent URL for signing in from the web app, its ``state`` value, and the flow
+    to finish it with.
+
+    Uses the same OAuth "Desktop app" client as the command line: Google accepts loopback
+    redirect URIs (``http://localhost:<port>/…``) for it. PKCE protects the code exchange.
+    """
+    credentials_path = cfg.resolve(cfg.paths.gmail_credentials)
+    if not credentials_path.exists():
+        raise FileNotFoundError(f"{credentials_path.name} not found (README, step 3).")
+    flow = Flow.from_client_secrets_file(
+        str(credentials_path), scopes=cfg.gmail.scopes, redirect_uri=redirect_uri
+    )
+    url, state = flow.authorization_url(access_type="offline", prompt="consent")
+    return url, state, flow
+
+
+def finish_web_sign_in(flow: Flow, code: str) -> Credentials:
+    """Exchange the authorization code for credentials (not saved yet: see :func:`save_token`)."""
+    flow.fetch_token(code=code)
+    return flow.credentials
+
+
+def save_token(cfg: Config, creds: Credentials) -> None:
+    """Save credentials as the token used from now on."""
+    _save_token(creds, cfg.resolve(cfg.paths.gmail_token))
+
+
+def service_for(creds: Credentials) -> Any:
+    """A Gmail API client for specific credentials."""
+    return build("gmail", "v1", credentials=creds, cache_discovery=False)
+
+
+def account_email(service: Any) -> str:
+    """The signed-in Gmail address (Gmail API ``users.getProfile``)."""
+    return service.users().getProfile(userId="me").execute(num_retries=NUM_RETRIES)["emailAddress"]
+
+
+def get_attachment(service: Any, message_id: str, attachment_id: str) -> bytes:
+    """Download one attachment (e.g. an inline image) of a message."""
+    body = (
+        service.users()
+        .messages()
+        .attachments()
+        .get(userId="me", messageId=message_id, id=attachment_id)
+        .execute(num_retries=NUM_RETRIES)
+    )
+    data = body.get("data", "")
+    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
 def list_message_refs(service: Any, query: str, limit: int) -> list[dict[str, str]]:

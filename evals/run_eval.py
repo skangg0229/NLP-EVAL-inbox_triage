@@ -48,7 +48,7 @@ def main() -> int:
         if n_labels == 0:
             print(
                 f"No labeled emails in the {args.split} split yet. Label some in the app "
-                "(uv run streamlit run src/inbox_triage/ui/app.py → Labeling).",
+                "(uv run scripts/serve.py → Label emails).",
                 file=sys.stderr,
             )
             return 1

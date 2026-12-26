@@ -22,7 +22,7 @@ gitignored.
 | 0 | Setup and sanity checks | done |
 | 1 | Fetch and parse Gmail | done |
 | 2 | Prompted LLM pipeline | done |
-| 3 | Streamlit UI and labeling | done |
+| 3 | Web app (React) and labeling | done |
 | 4 | Evaluation harness | done (waiting on hand labels for real numbers) |
 | 5 | Supervised and distilled classifiers | done (distilled runs now; supervised needs labels) |
 | 6 | Hybrid pipeline | done |
@@ -36,6 +36,7 @@ gitignored.
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) for environments and dependencies
 - [Ollama](https://ollama.com) for running the local LLM
+- [Node.js](https://nodejs.org) 20+ to build the web app once (`brew install node`)
 
 ## Setup
 
@@ -45,7 +46,12 @@ gitignored.
 uv sync
 ```
 
-This creates `.venv/` and installs the exact versions pinned in `uv.lock`.
+This creates `.venv/` and installs the exact versions pinned in `uv.lock`. Then build the web
+app (needed again only after changing files in `web/`):
+
+```bash
+cd web && npm install && npm run build && cd ..
+```
 
 ### 2. Install Ollama and pull the model
 
@@ -102,11 +108,11 @@ secrets are gitignored. A missing `credentials.json` is reported as a warning un
 ### Everyday use
 
 ```bash
-uv run scripts/sync.py                              # fetch new mail and triage it
-uv run streamlit run src/inbox_triage/ui/app.py     # open the dashboard
+uv run scripts/serve.py      # open http://localhost:8000
 ```
 
-`sync.py` uses the hybrid pipeline once a classifier is trained (`scripts/retrain.py`), and the
+Sign in with Google on the first page, then press **Sync mail** in the sidebar to fetch new mail
+and triage it. `uv run scripts/sync.py` does the same from the command line. Sync uses the hybrid pipeline once a classifier is trained (`scripts/retrain.py`), and the
 LLM alone before that. The sections below cover each step on its own.
 
 ### Fetch email (Phase 1)
@@ -153,24 +159,35 @@ thread view). Invalid output is retried once with the validation error, then fal
 `show_plain`. Predictions are keyed by model and prompt (version label + hash of the rendered
 prompt), so changing either re-processes everything, and an interrupted run resumes.
 
-### Browse and label (Phase 3)
+### The web app (Phase 3)
 
 ```bash
-uv run streamlit run src/inbox_triage/ui/app.py
+uv run scripts/serve.py              # http://localhost:8000 (only reachable from this Mac)
 ```
 
-- **Dashboard:** one tab per category plus Schedule and To-dos. Each email is rendered by its
-  display functions (summary, events, checklist, chat bubbles, or plain text), with a dropdown
-  to correct its category. Corrections are saved as labels.
-- **Labeling:** unlabeled emails one at a time. Keys `1`–`6` choose a category, `S` skips,
-  `U` undoes. Emails the model thinks are rare come first. The model's suggestion is hidden by
-  default so it doesn't bias your labels.
+- **Sign in:** the first page links your Gmail with Google's own sign-in page (read-only
+  access). The token stays in `token.json`. The first account to sign in owns the database: a
+  different Google account is refused, so two people's mail is never mixed (use a separate
+  config for a second person, see below).
+- **Overview:** what needs your attention, upcoming events and current to-dos, plus a count and
+  the top senders for every other category.
+- **Category inboxes:** one row per thread from the last 14 days by default (7, 30, 90 days or
+  everything from the sidebar), with search and `j`/`k` to move. Each email shows the model's
+  summary, events and to-dos, then the **original email** as the sender designed it. The HTML is
+  cleaned first (no scripts, forms or iframes), shown in a sandboxed frame, and remote images
+  (which are often trackers) stay blocked until you press **Load images**. **Gmail** opens the
+  same email in Gmail. Change the category with the dropdown: corrections are saved as labels.
+- **Label emails:** unlabeled emails one at a time, without the model's guess. Keys `1`–`6`
+  choose a category, `S` skips, `U` undoes. Emails the model thinks are rare come first.
 
 Each labeled email is assigned to train/val/test by a seeded hash of its thread id. See
 [docs/decisions.md](docs/decisions.md) for why.
 
-To try the app against a copy of the database, point it at another config:
-`INBOX_TRIAGE_CONFIG=/path/to/config.yaml uv run streamlit run src/inbox_triage/ui/app.py`.
+To work on the web app with live reload, run the API (`uv run scripts/serve.py`) and, in a
+second terminal, `npm --prefix web run dev`, then open http://localhost:5173.
+
+To run the app against another database (a copy, or a second person's mail), point it at
+another config: `INBOX_TRIAGE_CONFIG=/path/to/config.yaml uv run scripts/serve.py --port 8001`.
 
 ### Evaluate (Phase 4)
 
@@ -221,7 +238,7 @@ uv run scripts/retrain.py --status  # trained models; * marks the current one
 uv run scripts/retrain.py --promote NAME   # re-check a trained model, e.g. after labeling
 ```
 
-Corrections made on the dashboard are saved as labels, so they are part of the next retrain.
+Corrections made in the web app are saved as labels, so they are part of the next retrain.
 A new model replaces the current one only if its test macro-F1 is at least as good. Until there
 are enough test labels, the validation emails decide instead and the promotion is marked
 provisional. Each run writes `models/<name>/retrain.md`.
@@ -249,7 +266,10 @@ src/inbox_triage/
   classifier/            # Phase 5: dataset building, training, inference, model registry
   hybrid.py              # Phase 6: classifier category + LLM where needed
   retrain.py             # Phase 7: retrain on corrections, promote if not worse
-  ui/                    # Streamlit dashboard and labeling mode
+  sync.py                # fetch + triage, shared by the script and the web app
+  email_html.py          # original email HTML, sanitized, with remote images blocked
+  api/                   # FastAPI JSON API and sign-in for the web app
+web/                     # React + TypeScript web app (Vite, Tailwind)
 docs/decisions.md        # design decisions and open questions
 evals/                   # Phase 4: test-set status, eval runner, reports (gitignored)
 scripts/                 # command-line entry points
